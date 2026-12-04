@@ -1,11 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'package:info_cli/agent_client.dart';
-import 'package:info_cli/codex_association.dart';
 import 'package:info_cli/device_credential_host.dart';
 import 'package:info_cli/private_device_state.dart';
 import 'package:info_core/info_core.dart';
+import 'package:info_remote/agent_connection.dart';
 import 'package:info_workspace/approval_transport.dart';
 import 'package:info_workspace/workspace_source.dart';
 import 'package:test/test.dart';
@@ -21,38 +20,23 @@ Future<void> _until(Future<bool> Function() condition) async {
   }
 }
 
-Future<Map<String, dynamic>> _codex(
-  String reference,
-  String chat,
+Future<Map<String, dynamic>> _hostCommand(
+  AgentConnectionProfile profile,
+  String session,
+  Directory deviceFiles,
   Map<String, dynamic> command,
-  List<Process> children,
 ) async {
-  final standalone = Platform.environment['CHIYO_TEST_CODEX_EXECUTABLE'];
-  final process = await Process.start(
-    standalone ?? Platform.resolvedExecutable,
-    [
-      if (standalone == null) ...[
-        '--packages=${(await Isolate.packageConfig)!.toFilePath()}',
-        File('../../packages/info_cli/bin/codex_info.dart').absolute.path,
-      ],
-    ],
-    environment: {
-      'CODEX_THREAD_ID': chat,
-      'HOME': File(reference).parent.path,
-      'TMPDIR': Directory.systemTemp.path,
-      'PATH': '/usr/bin:/bin',
-    },
-    includeParentEnvironment: false,
+  final client = AgentClient.remote(
+    profile,
+    sessionSecret: session,
+    hostedCredentialExecutions: true,
+    deviceFileStateDirectory: deviceFiles,
   );
-  children.add(process);
-  final output = process.stdout.transform(utf8.decoder).join();
-  final errors = process.stderr.transform(utf8.decoder).join();
-  process.stdin.write(jsonEncode({'association': reference, ...command}));
-  await process.stdin.close();
-  // A timeout observes this same process; teardown releases its exact receiver.
-  expect(await process.exitCode.timeout(const Duration(seconds: 25)), 0);
-  expect(await errors, isEmpty);
-  return jsonDecode(await output) as Map<String, dynamic>;
+  try {
+    return await client.execute(command);
+  } finally {
+    client.close();
+  }
 }
 
 Future<Map<String, dynamic>> _hostRecord(Directory folder) async {
@@ -138,12 +122,12 @@ Future<Map<String, dynamic>> _loseHostReply(
 void main() {
   for (final file in [false, true]) {
     test(
-      'separate normal Codex commands share one remote ${file ? 'file' : 'token'} executor, output and original grant without App',
+      'separate commands share one remote ${file ? 'file' : 'token'} executor, output and original grant via App hub',
       () async {
         final f = await DeviceCredentialFixture.create();
         final root = Directory(await f.root.resolveSymbolicLinks());
         final work = await Directory('${root.path}/device-work').create();
-        final folder = Directory('${root.path}/codex');
+        final folder = Directory('${root.path}/agent-state');
         final deviceFiles = Directory('${folder.path}/device-files');
         final host = DeviceCredentialHost(f.profiles.first, deviceFiles);
         final release = File('${work.path}/release');
@@ -155,12 +139,8 @@ void main() {
           0,
         );
         final bootstrap = AgentClient.remote(f.profiles.first);
-        final children = <Process>[];
         addTearDown(() async {
           await release.writeAsString('release');
-          for (final child in children) {
-            await child.exitCode;
-          }
           await _until(() async => (await host.stopIfIdle())['status'] == 'ok');
           if (await host.directory.exists()) {
             final record = await _hostRecord(host.directory);
@@ -178,17 +158,13 @@ void main() {
         });
         expect(
           (await bootstrap.openLifecycleSession(
-            'Synthetic one-command Codex',
+            'Synthetic hosted host session',
           ))['status'],
           'ok',
         );
-        const chat = 'synthetic-native-host-chat';
-        final association = await CodexAssociation(
-          chat,
-          f.server.port,
-          bootstrap.sessionSecret!,
-          connection: f.profiles.first,
-        ).save(folder);
+        final session = bootstrap.sessionSecret!;
+        Future<Map<String, dynamic>> callHost(Map<String, dynamic> command) =>
+            _hostCommand(f.profiles.first, session, deviceFiles, command);
         final credential = await f.runtime.run(() async {
           final raw = file
               ? await f.runtime.service.owner.createFileCredential(
@@ -232,14 +208,14 @@ void main() {
               'GH_TOKEN': {'secret': 'material'},
           },
         };
-        final requested = await _codex(association, chat, {
+        final requested = await callHost({
           'command': 'request-use',
           'purpose': 'Synthetic normal one-command receiver',
           'credentials': [
             {'alias': 'material', 'credentialId': credential.id, 'version': 1},
           ],
           'launch': launch,
-        }, children);
+        });
         expect(requested['status'], 'pending', reason: jsonEncode(requested));
         final request = requested['requestId'] as String;
         final detail = approvalDetailFromJson(
@@ -265,10 +241,10 @@ void main() {
           'operationId': id,
           'launch': launch,
         };
-        // Two actual adapter processes race the very first Host startup/operation.
+        // Two concurrent host clients race the very first Host startup/operation.
         final racing = await Future.wait([
-          _codex(association, chat, operation('once'), children),
-          _codex(association, chat, operation('once'), children),
+          callHost(operation('once')),
+          callHost(operation('once')),
         ]);
         expect(
           racing.where((r) => r['status'] == 'accepted'),
@@ -285,16 +261,6 @@ void main() {
         );
         await _until(counter.exists);
         final record = await _hostRecord(host.directory);
-        if (Platform.environment['CHIYO_TEST_CODEX_EXECUTABLE'] != null) {
-          final program = await Process.run('/bin/ps', [
-            '-p',
-            '${record['workerPid']}',
-            '-o',
-            'comm=',
-          ]);
-          expect('${program.stdout}', contains('info-runtime-worker'));
-          expect('${program.stdout}', isNot(contains('/dart')));
-        }
         expect(await _raw(record, origin: true), 403);
         expect(await _raw(record, wrongProof: true), 403);
         expect(jsonEncode(record), isNot(contains(bootstrap.sessionSecret!)));
@@ -316,12 +282,7 @@ void main() {
         await locator.delete();
         Map<String, dynamic> missing;
         try {
-          missing = await _codex(
-            association,
-            chat,
-            operation('must-not-start'),
-            children,
-          );
+          missing = await callHost(operation('must-not-start'));
         } finally {
           await writePrivateDeviceState(locator, record);
         }
@@ -339,10 +300,10 @@ void main() {
           ),
           true,
         );
-        final live = await _codex(association, chat, {
+        final live = await callHost({
           'command': 'execution-status',
           'executionId': id,
-        }, children);
+        });
         expect(live['executionState'], 'running', reason: jsonEncode(live));
         expect(live['outputAvailable'], true);
         final other = AgentClient.remote(f.profiles.first);
@@ -372,7 +333,7 @@ void main() {
         final lost = await _loseHostReply(
           record,
           locator,
-          () => _codex(association, chat, operation('second'), children),
+          () => callHost(operation('second')),
         );
         expect(
           lost['errorCode'],
@@ -380,12 +341,7 @@ void main() {
           reason: jsonEncode(lost),
         );
         expect(lost['operationClaimed'], true);
-        final next = await _codex(
-          association,
-          chat,
-          operation('second'),
-          children,
-        );
+        final next = await callHost(operation('second'));
         expect(next['duplicate'], true, reason: jsonEncode(next));
         await _until(() async => (await counter.readAsLines()).length == 2);
         expect(
@@ -423,11 +379,11 @@ void main() {
             return true;
           });
           await f.open(offlinePort);
-          // A normal adapter query also maintains these exact private receipts.
-          final recovered = await _codex(association, chat, {
+          // A normal host query also maintains these exact private receipts.
+          final recovered = await callHost({
             'command': 'execution-status',
             'executionId': id,
-          }, children);
+          });
           expect(
             recovered['executionState'],
             'exited',
@@ -442,10 +398,10 @@ void main() {
                 const {'complete', 'not_needed'}.contains(e.cleanupState),
           ),
         );
-        final output = await _codex(association, chat, {
+        final output = await callHost({
           'command': 'execution-output',
           'executionId': id,
-        }, children);
+        });
         expect(output['status'], 'ok', reason: jsonEncode(output));
         final text = utf8.decode(
           (output['chunks'] as List)
@@ -456,12 +412,7 @@ void main() {
         expect(text, contains('CWD=${work.path}'));
         expect(text, isNot(contains('SYNTHETIC_DEVICE_TOKEN')));
         expect(text, isNot(contains('SYNTHETIC_DEVICE_FILE_SECRET')));
-        final repeated = await _codex(
-          association,
-          chat,
-          operation('once'),
-          children,
-        );
+        final repeated = await callHost(operation('once'));
         expect(repeated['executionId'], id);
         expect(repeated['duplicate'], true);
         expect(await counter.readAsLines(), ['started', 'started']);

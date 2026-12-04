@@ -3,10 +3,9 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -22,7 +21,9 @@ void main() {
       late String binary;
       late InformationService service;
       late AgentServer server;
-      late File profile;
+      late String appToken;
+      late String endpointDir;
+      late String stateDir;
       final inherited = Map<String, String>.from(Platform.environment)
         ..removeWhere(
           (key, _) => key.startsWith('CHIYO_') || key.startsWith('CODEX_'),
@@ -30,7 +31,7 @@ void main() {
 
       Future<ProcessResult> run(
         List<String> args, {
-        File? context,
+        String? sessionToken,
         Map<String, String> environment = const {},
         String? input,
       }) async {
@@ -40,7 +41,9 @@ void main() {
           workingDirectory: root.path,
           environment: {
             ...inherited,
-            if (context != null) 'CHIYO_CONTEXT': context.path,
+            'CHIYO_CONNECTION_DIRECTORY': endpointDir,
+            'CHIYO_STATE_DIR': stateDir,
+            'CHIYO_SESSION_TOKEN': ?sessionToken,
             ...environment,
           },
           includeParentEnvironment: false,
@@ -83,18 +86,23 @@ void main() {
             ]),
           ]),
         );
-        final token = '${'A' * 22}.${'B' * 43}';
+        appToken = '${'A' * 22}.${'B' * 43}';
         server = await AgentServer.start(
           service.agent,
           port: 0,
-          connectionToken: token,
+          connectionToken: appToken,
           libraryId: 'windows-chiyo-library',
         );
-        profile = await AgentConnectionProfile.local(
-          port: server.port,
-          deviceToken: token,
-          libraryId: 'windows-chiyo-library',
-        ).saveIn(Directory('${root.path}/profile'));
+        endpointDir = '${root.path}/endpoint';
+        stateDir = '${root.path}/state';
+        await AppEndpointStore(endpointDir).publish(
+          AppEndpoint(
+            port: server.port,
+            pid: pid,
+            token: appToken,
+            libraryId: 'windows-chiyo-library',
+          ),
+        );
       });
       tearDown(() async {
         await server.close();
@@ -107,34 +115,30 @@ void main() {
         await root.delete(recursive: true);
       });
 
-      Future<File> start(String folder) async {
-        final context = File('${root.path}/$folder/私有 聊天.json');
+      Future<String> start(String chatId) async {
         final result = await run([
           'chat',
           'start',
           '--agent',
           'Windows QA',
           '--id',
-          'same-public-chat-id',
+          chatId,
           '--label',
           'Windows 合成终端',
-          '--connection',
-          profile.path,
-          '--context-out',
-          context.path,
           '--json',
         ]);
         expect(result.exitCode, 0, reason: result.stdout as String);
-        expect(json(result)['ok'], true);
-        final saved = await ChiyoContext.load(context, environment: {});
-        expect(result.stdout, isNot(contains(saved.secret)));
-        expect(result.stdout, isNot(contains(saved.endCapability!)));
-        expect(result.stdout, isNot(contains(context.path)));
-        return context;
+        final parsed = json(result);
+        expect(parsed['ok'], true);
+        final data = parsed['data'] as Map<String, dynamic>;
+        final sessionToken = data['sessionToken'] as String;
+        expect(sessionToken, isNotEmpty);
+        expect(result.stdout, isNot(contains(appToken)));
+        return sessionToken;
       }
 
       test(
-        'Unicode/space executable emits UTF-8 help and context errors',
+        'Unicode/space executable emits UTF-8 help and session errors',
         () async {
           for (final args in [
             ['--help'],
@@ -150,12 +154,12 @@ void main() {
             expect(value['ok'], true);
             expect((value['data'] as Map)['help'], contains('用法：chiyo'));
           }
-          final noContext = await run(
-            ['requests', 'list', '--json'],
-            environment: {'CODEX_THREAD_ID': 'same-public-chat-id'},
+          final noSession = await run(['requests', 'list', '--json']);
+          expect(noSession.exitCode, 3);
+          expect(
+            (json(noSession)['error'] as Map)['code'],
+            'session_required',
           );
-          expect(noContext.exitCode, 3);
-          expect((json(noContext)['error'] as Map)['code'], 'context_required');
         },
       );
 
@@ -207,76 +211,98 @@ if ($LASTEXITCODE -ne 0) { throw 'Compiled help command failed.' }
       test(
         'separate terminals keep private chats apart after reopening and ending one',
         () async {
-          final a = await start('terminal A');
-          final b = await start('terminal B');
-          final ca = await ChiyoContext.load(a, environment: {});
-          final cb = await ChiyoContext.load(b, environment: {});
-          expect(ca.chatId, cb.chatId);
-          expect(ca.secret, isNot(cb.secret));
-          final ra = service.agent.request(ca.secret, 'Windows A only', [
-            const FieldRef('fixture', 'host'),
-          ], operationId: 'terminal-a-request');
-          final rb = service.agent.request(cb.secret, 'Windows B only', [
-            const FieldRef('fixture', 'host'),
-          ], operationId: 'terminal-b-request');
+          final a = await start('same-public-chat-id');
+          final b = await start('same-public-chat-id');
+          expect(a, isNot(b));
+          final raResult = await run([
+            'access',
+            'request',
+            '--item',
+            'fixture',
+            '--field',
+            'host',
+            '--purpose',
+            'Windows A only',
+            '--operation',
+            'terminal-a-request',
+            '--json',
+          ], sessionToken: a);
+          final rbResult = await run([
+            'access',
+            'request',
+            '--item',
+            'fixture',
+            '--field',
+            'host',
+            '--purpose',
+            'Windows B only',
+            '--operation',
+            'terminal-b-request',
+            '--json',
+          ], sessionToken: b);
+          expect(raResult.exitCode, 0, reason: raResult.stdout as String);
+          expect(rbResult.exitCode, 0, reason: rbResult.stdout as String);
+          final raId = (json(raResult)['data'] as Map)['requestId'] as String;
+          final rbId = (json(rbResult)['data'] as Map)['requestId'] as String;
           final lists = await Future.wait([
-            run(['requests', 'list', '--json'], context: a),
-            run(['requests', 'list', '--json'], context: b),
+            run(['requests', 'list', '--json'], sessionToken: a),
+            run(['requests', 'list', '--json'], sessionToken: b),
           ]);
           for (var index = 0; index < lists.length; index++) {
             expect(lists[index].exitCode, 0);
             final records =
                 (json(lists[index])['data'] as Map)['records'] as List;
             expect(records.map((row) => (row as Map)['id']).toList(), [
-              index == 0 ? ra.id : rb.id,
+              index == 0 ? raId : rbId,
             ]);
             expect(
               lists[index].stdout,
-              isNot(contains(index == 0 ? rb.id : ra.id)),
+              isNot(contains(index == 0 ? rbId : raId)),
             );
           }
-          final reopened = await run(['chat', 'show', '--json'], context: a);
+          final reopened = await run(['chat', 'show', '--json'], sessionToken: a);
           expect(reopened.exitCode, 0);
           expect(
             (json(reopened)['data'] as Map)['libraryId'],
             'windows-chiyo-library',
           );
-          final ended = await run(['chat', 'end', '--json'], context: a);
+          final ended = await run(['chat', 'end', '--json'], sessionToken: a);
           expect(ended.exitCode, 0);
           expect(json(ended)['ok'], true);
           expect(
-            (await run(['chat', 'show', '--json'], context: a)).exitCode,
+            (await run(['chat', 'show', '--json'], sessionToken: a)).exitCode,
             3,
           );
           expect(
-            (await run(['chat', 'show', '--json'], context: b)).exitCode,
+            (await run(['chat', 'show', '--json'], sessionToken: b)).exitCode,
             0,
           );
         },
       );
 
       test(
-        'independent stdin selects only the supplied synthetic context',
+        '--session flag selects only the supplied sessionToken and writes no context files',
         () async {
-          final context = await start('stdin terminal');
-          final saved = await ChiyoContext.load(context, environment: {});
+          final sessionToken = await start('flag-terminal');
           final result = await run([
-            '--context-stdin',
+            '--session',
+            sessionToken,
             'chat',
             'show',
             '--json',
-          ], input: jsonEncode({'association': context.path}));
-          expect(result.exitCode, 0);
+          ]);
+          expect(result.exitCode, 0, reason: result.stdout as String);
           expect(json(result)['ok'], true);
-          expect(result.stdout, isNot(contains(context.path)));
-          expect(result.stdout, isNot(contains(saved.secret)));
-          final mismatch = await run(
-            ['chat', 'show', '--json'],
-            context: context,
-            environment: {'CHIYO_CHAT_ID': 'another-chat'},
+          expect(
+            (json(result)['data'] as Map)['libraryId'],
+            'windows-chiyo-library',
           );
-          expect(mismatch.exitCode, 3);
-          expect(json(mismatch)['ok'], false);
+          expect(result.stdout, isNot(contains(appToken)));
+          final contextFiles = await root
+              .list(recursive: true)
+              .where((entity) => entity.path.endsWith('context.json'))
+              .toList();
+          expect(contextFiles, isEmpty);
         },
       );
     },

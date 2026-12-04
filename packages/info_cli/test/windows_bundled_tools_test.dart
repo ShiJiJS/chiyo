@@ -104,7 +104,7 @@ void main() {
         true,
       );
       final direct = WindowsBundledTools(
-        executable: file('cli/info-codex.exe').path,
+        executable: file('cli/chiyo.exe').path,
       );
       expect(await available(direct), true);
       final reference = (await direct.sourceReference())!;
@@ -113,8 +113,8 @@ void main() {
         '${root.path}/prepared',
       ).create();
       final binary = await file(
-        'cli/info-codex.exe',
-      ).copy('${preparedDirectory.path}/info-codex.exe');
+        'cli/chiyo.exe',
+      ).copy('${preparedDirectory.path}/chiyo.exe');
       await put(
         'prepared/${WindowsBundledTools.sourceFile}',
         jsonEncode(reference),
@@ -123,7 +123,7 @@ void main() {
       expect(await available(prepared), true);
       await binary.writeAsString('different CLI');
       expect(await available(prepared), false);
-      await file('cli/info-codex.exe').copy(binary.path);
+      await file('cli/chiyo.exe').copy(binary.path);
       await put(
         'prepared/${WindowsBundledTools.sourceFile}',
         jsonEncode({...reference, 'sourceCommit': 'b' * 40}),
@@ -134,7 +134,7 @@ void main() {
   test(
     'dependency tampering and undeclared DLL reject tools, restore succeeds',
     () async {
-      final probe = WindowsBundledTools(executable: file('cli/info.exe').path);
+      final probe = WindowsBundledTools(executable: file('cli/chiyo.exe').path);
       expect(await available(probe), true);
       await put('tools/aws-cli/dependency.dll', 'changed dependency');
       expect(await available(probe), false);
@@ -177,20 +177,20 @@ void main() {
   );
   test('complete package can move, stale external pointer cannot', () async {
     final reference = (await WindowsBundledTools(
-      executable: file('cli/info-codex.exe').path,
+      executable: file('cli/chiyo.exe').path,
     ).sourceReference())!;
     root = await root.rename('${root.path} 中文 空格');
-    final probe = WindowsBundledTools(executable: file('cli/info.exe').path);
+    final probe = WindowsBundledTools(executable: file('cli/chiyo.exe').path);
     expect(await available(probe), true);
     await Directory('${root.path}/prepared').create();
-    await file('cli/info-codex.exe').copy(file('prepared/info-codex.exe').path);
+    await file('cli/chiyo.exe').copy(file('prepared/chiyo.exe').path);
     await put(
       'prepared/${WindowsBundledTools.sourceFile}',
       jsonEncode(reference),
     );
     expect(
       await available(
-        WindowsBundledTools(executable: file('prepared/info-codex.exe').path),
+        WindowsBundledTools(executable: file('prepared/chiyo.exe').path),
       ),
       false,
     );
@@ -199,7 +199,7 @@ void main() {
     'unpackaged CLI reports missing bundles and independent system SSH',
     () async {
       final rows = await WindowsBundledTools(
-        executable: file('loose/info.exe').path,
+        executable: file('loose/chiyo.exe').path,
       ).read();
       expect(
         rows

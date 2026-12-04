@@ -1,6 +1,4 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:test/test.dart';
@@ -11,30 +9,18 @@ void main() {
     () async {
       final service = InformationService.fictional();
       final server = await AgentServer.start(service.agent, port: 0);
-      final process = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${server.port}',
-      ]);
-      final lines = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      final client = AgentClient(
+        server.port,
+        externalChatId: 'synthetic-delete-cli-test',
+        requireSubmissionMetadata: true,
       );
-      final errors = process.stderr.transform(utf8.decoder).join();
       addTearDown(() async {
-        process.kill();
-        await lines.cancel();
+        client.close();
         await server.close();
         await Future.sync(service.close);
       });
-      Future<Map<String, dynamic>> command(Map<String, Object?> value) async {
-        process.stdin.writeln(jsonEncode(value));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 15)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
+      Future<Map<String, dynamic>> command(Map<String, Object?> value) =>
+          client.execute(Map<String, dynamic>.from(value));
 
       await command({
         'command': 'session',
@@ -121,9 +107,6 @@ void main() {
         }))['value'],
         'demo.example.invalid',
       );
-      await process.stdin.close();
-      expect(await process.exitCode, 0);
-      expect(await errors, isEmpty);
     },
   );
 }

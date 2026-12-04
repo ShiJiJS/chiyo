@@ -6,12 +6,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:info_cli/agent_client.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_cli/device_credential_host.dart';
 import 'package:info_cli/private_device_state.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_workspace/approval_transport.dart';
 import 'package:info_workspace/workspace_source.dart';
 import 'package:test/test.dart';
@@ -59,28 +59,36 @@ void main() {
             libraryId: 'synthetic-ssh-library',
           );
         }
+        final endpointDir = '${root.path}/endpoint';
+        final stateDir = '${root.path}/state';
+        await AppEndpointStore(endpointDir).publish(
+          AppEndpoint(
+            port: profile.address.port,
+            pid: pid,
+            token: profile.deviceToken,
+            libraryId: profile.serverId,
+          ),
+        );
         final client = AgentClient.remote(profile);
-        final opened = await client.openLifecycleSession('Synthetic SSH CLI');
+        final opened = await client.execute({
+          'command': 'session-start',
+          'agentName': 'Synthetic Agent',
+          'chatLabel': 'Synthetic SSH CLI',
+          'externalChatId': 'ssh-cli-test',
+        });
         expect(opened['status'], 'ok');
-        final context = File('${root.path}/chat/context.json');
-        await ChiyoContext(
-          chatId: 'ssh-cli-test',
-          agentName: 'Synthetic Agent',
-          secret: client.sessionSecret!,
-          port: profile.address.port,
-          connection: profile,
-        ).saveNew(context);
-        final state = Directory('${context.parent.path}/device-files');
+        final sessionToken = opened['sessionToken'] as String;
+        final state = Directory('$stateDir/device-files');
         addTearDown(() async {
           final host = DeviceCredentialHost(profile, state);
-          final journals = Directory('${context.parent.path}/ssh-sessions');
+          final journals = Directory('$stateDir/ssh-sessions');
           if (await journals.exists()) {
             await for (final file in journals.list()) {
               if (file is! File || !file.path.endsWith('.json')) continue;
               final record = await readPrivateDeviceState(file);
               if (record == null) continue;
               if (record['sessionId'] is String) {
-                await host.execute(client.sessionSecret!, {
+                await host.execute(sessionToken, {
                   'command': 'ssh-close',
                   'sessionId': record['sessionId'],
                   'force': true,
@@ -134,8 +142,9 @@ void main() {
             stdoutEncoding: utf8,
             stderrEncoding: utf8,
             environment: {
-              'CHIYO_CONTEXT': context.path,
-              'CHIYO_CHAT_ID': 'ssh-cli-test',
+              'CHIYO_SESSION_TOKEN': sessionToken,
+              'CHIYO_CONNECTION_DIRECTORY': endpointDir,
+              'CHIYO_STATE_DIR': stateDir,
             },
             includeParentEnvironment: true,
           );

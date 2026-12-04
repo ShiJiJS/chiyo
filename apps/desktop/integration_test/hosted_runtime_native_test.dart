@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:info_cli/agent_client.dart';
-import 'package:info_cli/codex_association.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:info_desktop/main.dart';
@@ -15,12 +14,11 @@ void main() {
   testWidgets(
     'native UI approval and history use the shipped resident worker across independent adapters, then retain running SSH materials across runtime exit and reopen',
     (tester) async {
-      const adapter = String.fromEnvironment('CODEX_EXECUTABLE'),
-          worker = String.fromEnvironment('WORKER_EXECUTABLE');
-      const ssh = String.fromEnvironment('SSH_EXECUTABLE'),
+      const worker = String.fromEnvironment('WORKER_EXECUTABLE'),
+          ssh = String.fromEnvironment('SSH_EXECUTABLE'),
           keys = String.fromEnvironment('SSH_FIXTURE'),
           port = String.fromEnvironment('SSH_FIXTURE_PORT');
-      for (final path in [adapter, worker, ssh, keys, port]) {
+      for (final path in [worker, ssh, keys, port]) {
         expect(path, isNotEmpty);
       }
       final fixture = await IsolatedDesktopFixture.start(
@@ -36,26 +34,19 @@ void main() {
         'command': 'session',
         'chatLabel': '核对北辰测试服务器',
       });
-      final reference = await CodexAssociation(
-        'hosted-native-chat',
-        fixture.port,
-        bootstrapClient.sessionSecret!,
-      ).save(Directory('${fixture.root.path}/associations'));
+      final sessionSecret = bootstrapClient.sessionSecret!;
       bootstrapClient.close();
       Future<Map<String, dynamic>> command(Map<String, Object?> input) async {
-        final process = await Process.start(
-          adapter,
-          [],
-          environment: {'CODEX_THREAD_ID': 'hosted-native-chat'},
-          workingDirectory: fixture.root.path,
+        final client = AgentClient(
+          fixture.port,
+          sessionSecret: sessionSecret,
+          hostedCredentialExecutions: true,
         );
-        final out = process.stdout.transform(utf8.decoder).join(),
-            err = process.stderr.transform(utf8.decoder).join();
-        process.stdin.writeln(jsonEncode({'association': reference, ...input}));
-        await process.stdin.close();
-        expect(await process.exitCode.timeout(const Duration(seconds: 15)), 0);
-        expect(await err, isEmpty);
-        return jsonDecode(await out) as Map<String, dynamic>;
+        try {
+          return await client.execute(Map<String, dynamic>.from(input));
+        } finally {
+          client.close();
+        }
       }
 
       final host = (await File(

@@ -1,9 +1,8 @@
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -31,13 +30,13 @@ void main() {
     late InformationService service;
     late MemoryInformationRepository repo;
     late AgentServer server;
-    late File contextFile;
-    late ChiyoContext context;
+    late Map<String, String> baseEnv;
+    late String sessionToken;
     late InformationItem item;
     late DateTime now;
     const original = 'Synthetic ordinary attachment\n中文原文';
     Future<ChiyoRunResult> cli(List<String> args) => ChiyoCli(
-      environment: {'CHIYO_CONTEXT': contextFile.path},
+      environment: {...baseEnv, 'CHIYO_SESSION_TOKEN': sessionToken},
     ).run([...args, '--json']);
     Map data(ChiyoRunResult result) => result.output['data'] as Map;
     late List<String> fetch;
@@ -87,16 +86,19 @@ void main() {
         enableReusableCredentialUse: true,
         enableInformationFiles: true,
       );
-      final profile = AgentConnectionProfile.local(
-        port: server.port,
-        deviceToken: token,
-        libraryId: 'synthetic-file-library',
+      await AppEndpointStore('${root.path}/endpoint').publish(
+        AppEndpoint(
+          port: server.port,
+          pid: pid,
+          token: token,
+          libraryId: 'synthetic-file-library',
+        ),
       );
-      final profileFile = await profile.saveIn(
-        Directory('${root.path}/profile'),
-      );
-      contextFile = File('${root.path}/chat/context.json');
-      final opened = await ChiyoCli(environment: {}).run([
+      baseEnv = {
+        'CHIYO_CONNECTION_DIRECTORY': '${root.path}/endpoint',
+        'CHIYO_STATE_DIR': '${root.path}/state',
+      };
+      final opened = await ChiyoCli(environment: baseEnv).run([
         'chat',
         'start',
         '--agent',
@@ -105,14 +107,10 @@ void main() {
         'ordinary-file-chat',
         '--label',
         'Read a supplied attachment',
-        '--connection',
-        profileFile.path,
-        '--context-out',
-        contextFile.path,
         '--json',
       ]);
       expect(opened.exitCode, 0, reason: opened.render());
-      context = await ChiyoContext.load(contextFile, environment: {});
+      sessionToken = (opened.output['data'] as Map)['sessionToken'] as String;
       final requested = await cli([
         'access',
         'request',
@@ -184,7 +182,7 @@ void main() {
         for (final result in [status, shown, listed]) {
           for (final hidden in [
             path,
-            context.secret,
+            sessionToken,
             original,
             'cleanupCapability',
           ]) {

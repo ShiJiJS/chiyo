@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
 import 'support/device_credential_fixture.dart';
@@ -14,9 +13,6 @@ void main() {
       () async {
         final f = await DeviceCredentialFixture.create(
           loseFirstPath: lostReply ? '/v1/agent/information-file/fetch' : null,
-        );
-        final contextFile = File(
-          '${f.root.path}/generic-file-chat/context.json',
         );
         final source = File('${f.root.path}/中文原件.txt');
         const original = 'SYNTHETIC_ORDINARY_ORIGINAL\n合成附件，不是凭据';
@@ -45,10 +41,13 @@ void main() {
             await f.runtime.service.owner.releaseInformationFileDraft(draft);
           }
         });
-        final profileFile = await f.profiles.first.saveIn(
-          Directory('${f.root.path}/profile'),
-        );
-        final started = await ChiyoCli(environment: {}).run([
+        final endpointDir = Directory('${f.root.path}/endpoint');
+        await f.publishEndpoint(endpointDir, index: 0);
+        final envBase = {
+          'CHIYO_CONNECTION_DIRECTORY': endpointDir.path,
+          'CHIYO_STATE_DIR': '${f.root.path}/state',
+        };
+        final started = await ChiyoCli(environment: envBase).run([
           'chat',
           'start',
           '--agent',
@@ -57,14 +56,11 @@ void main() {
           'generic-file-chat',
           '--label',
           'Read the original attachment',
-          '--connection',
-          profileFile.path,
-          '--context-out',
-          contextFile.path,
           '--json',
         ]);
         expect(started.exitCode, 0, reason: started.render());
-        final context = await ChiyoContext.load(contextFile, environment: {});
+        final sessionToken =
+            (started.output['data'] as Map)['sessionToken'] as String;
         final script = File.fromUri(
           (await Isolate.resolvePackageUri(
             Uri.parse('package:info_cli/chiyo_cli.dart'),
@@ -88,8 +84,8 @@ void main() {
             ],
             environment: {
               ...environment,
-              'CHIYO_CONTEXT': contextFile.path,
-              'CHIYO_CHAT_ID': 'generic-file-chat',
+              ...envBase,
+              'CHIYO_SESSION_TOKEN': sessionToken,
             },
             includeParentEnvironment: false,
             runInShell: false,
@@ -99,7 +95,7 @@ void main() {
           expect(result.stderr, isEmpty);
           final raw = result.stdout as String;
           for (final hidden in [
-            context.secret,
+            sessionToken,
             f.token,
             f.profiles.first.deviceToken,
             original,

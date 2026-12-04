@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:io';
 import 'local_library_sync.dart';
 import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/local_library_configuration.dart';
 import 'package:info_remote/owner_client.dart';
 import 'package:info_cli/credential_execution_host.dart';
@@ -56,6 +57,7 @@ class DesktopBootstrap extends ChangeNotifier {
   final LocalLibraryConfiguration? localConfiguration;
   final Future<void> Function()? closeDeviceFocusedFillHost;
   AgentConnectionProfile? localConnection;
+  AppEndpoint? appEndpoint;
   final String? credentialWorkerExecutable;
   final Future<MacDesktopControlHost> Function(
     String Function() state,
@@ -67,6 +69,7 @@ class DesktopBootstrap extends ChangeNotifier {
   DesktopLibrary? library;
   DesktopRuntime? runtime;
   AgentServer? _server;
+  AgentServer? get agentServer => _server;
   CredentialExecutionHost? _credentialExecutions;
   int? boundPort;
   bool cleanupPending = false;
@@ -171,6 +174,11 @@ class DesktopBootstrap extends ChangeNotifier {
             : Platform.isMacOS
             ? MacBundledTools().read
             : null,
+        modeInfo: () => (
+          mode: 'local',
+          approvalLocation: 'local-app',
+          libraryId: localConfiguration?.serverId,
+        ),
         credentialExecutionHandler: (session, input) {
           final host = _credentialExecutions;
           return host == null
@@ -204,6 +212,13 @@ class DesktopBootstrap extends ChangeNotifier {
         service: library!.service,
         platform: platform,
         closeServer: () async {
+          final endpoint = appEndpoint;
+          appEndpoint = null;
+          if (endpoint != null && localConfiguration != null) {
+            await AppEndpointStore(
+              localConfiguration!.directory,
+            ).clearIfOwned(endpoint);
+          }
           await closeDeviceFocusedFillHost?.call();
           host.close();
           await server.close();
@@ -234,6 +249,14 @@ class DesktopBootstrap extends ChangeNotifier {
         } finally {
           connection.close();
         }
+        final endpoint = AppEndpoint(
+          port: boundPort!,
+          pid: pid,
+          token: transport!.deviceToken,
+          libraryId: transport.serverId,
+        );
+        appEndpoint = endpoint;
+        await AppEndpointStore(localConfiguration!.directory).publish(endpoint);
         final replica = library!.replication;
         final serverMode =
             replica != null &&
@@ -243,9 +266,7 @@ class DesktopBootstrap extends ChangeNotifier {
                   replication: replica,
                 ).readConfiguration())['enabled'] ==
                 true;
-        // Opening the replica does not select its approval service. Keep the
-        // server target until the Host prepares that mode's request connection.
-        if (!serverMode) await localConfiguration!.publish(profile);
+        if (!serverMode) await localConfiguration!.publishOwnerMode();
       }
       state = DesktopStartupState.ready;
     } on Object catch (error) {
@@ -360,6 +381,13 @@ class DesktopBootstrap extends ChangeNotifier {
       await active.stop();
       active.dispose();
     } else if (library case final opened?) {
+      final endpoint = appEndpoint;
+      appEndpoint = null;
+      if (endpoint != null && localConfiguration != null) {
+        await AppEndpointStore(
+          localConfiguration!.directory,
+        ).clearIfOwned(endpoint);
+      }
       _credentialExecutions?.close();
       await Future.wait([
         opened.service.close(),
@@ -371,6 +399,7 @@ class DesktopBootstrap extends ChangeNotifier {
     _server = null;
     boundPort = null;
     localConnection = null;
+    appEndpoint = null;
     _credentialExecutions = null;
     library = null;
     cleanupPending = false;

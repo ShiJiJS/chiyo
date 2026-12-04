@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_core/info_core.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -34,10 +33,8 @@ void main() {
         MountedDatabaseKeyStore('${root.path}/secrets/database.key'),
       );
       final runtime = await OnlineInformationRuntime.open(repository: repo);
-      final devices = AgentDeviceRegistry(repo);
       final server = await OnlineServer.start(
         runtime: runtime,
-        devices: devices,
         tls: tls,
         ownerToken: owner,
         serverId: 'synthetic-approval-server',
@@ -77,7 +74,7 @@ void main() {
         String token,
         Map<String, Object?> body,
       ) async {
-        final result = await call('POST', '/v1/agent$path', token, body);
+        final result = await call('POST', '/v1/owner/agent$path', token, body);
         expect(result.$1, 200);
         return result.$2;
       }
@@ -92,8 +89,7 @@ void main() {
           ],
         ),
       );
-      final device = await devices.enroll('enroll', 'Synthetic CLI');
-      final session = await agent('/session/lifecycle', device.bearer, {
+      final session = await agent('/session/lifecycle', owner, {
         'chatLabel': 'Synthetic owner review chat',
       });
       final sessionSecret = session['sessionSecret'] as String;
@@ -102,7 +98,7 @@ void main() {
         '/v1/server',
         owner,
       )).$2['workspaceObservation'];
-      final requested = await agent('/request', device.bearer, {
+      final requested = await agent('/request', owner, {
         'sessionSecret': sessionSecret,
         'purpose': 'Read only approved field',
         'operationId': 'request-once',
@@ -121,7 +117,7 @@ void main() {
         '/v1/owner/approvals/$id',
         '/v1/owner/approvals/operations/approval',
       ]) {
-        expect((await call('GET', path, device.bearer)).$1, 401);
+        expect((await call('GET', path, 'invalid-token')).$1, 401);
       }
       final query = await call(
         'POST',
@@ -191,7 +187,7 @@ void main() {
         (await call(
           'POST',
           '/v1/owner/approvals/decisions',
-          device.bearer,
+          'invalid-token',
           approvalChangeToJson(change),
         )).$1,
         401,
@@ -224,7 +220,7 @@ void main() {
         )).$2,
         committed.$2,
       );
-      final grant = await agent('/claim', device.bearer, {
+      final grant = await agent('/claim', owner, {
         'sessionSecret': sessionSecret,
         'requestId': id,
       });
@@ -234,11 +230,11 @@ void main() {
         'fieldId': item.fields.first.id,
       };
       expect(
-        (await agent('/read', device.bearer, read))['value'],
+        (await agent('/read', owner, read))['value'],
         'PRIVATE_CORRECTED',
       );
       expect(
-        (await call('POST', '/v1/agent/read', device.bearer, {
+        (await call('POST', '/v1/owner/agent/read', owner, {
           ...read,
           'fieldId': item.fields.last.id,
         })).$1,
@@ -268,10 +264,10 @@ void main() {
         200,
       );
       expect(
-        (await call('POST', '/v1/agent/read', device.bearer, read)).$1,
+        (await call('POST', '/v1/owner/agent/read', owner, read)).$1,
         401,
       );
-      final second = await agent('/request', device.bearer, {
+      final second = await agent('/request', owner, {
         'sessionSecret': sessionSecret,
         'purpose': 'Request to reject',
         'fields': [
@@ -298,7 +294,7 @@ void main() {
         200,
       );
       expect(
-        (await call('POST', '/v1/agent/claim', device.bearer, {
+        (await call('POST', '/v1/owner/agent/claim', owner, {
           'sessionSecret': sessionSecret,
           'requestId': secondId,
         })).$2['error'],

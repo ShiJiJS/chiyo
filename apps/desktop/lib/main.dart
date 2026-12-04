@@ -125,6 +125,7 @@ class _DesktopLauncherState extends State<DesktopLauncher> {
                 fileOpens: startup.library!.fileOpens,
                 localConfiguration: startup.localConfiguration,
                 localConnection: startup.localConnection,
+                agentServer: startup.agentServer,
                 replication: startup.library!.replication,
               );
             }

@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/agent_client.dart';
 import 'package:info_cli/credential_execution_host.dart';
-import 'package:info_cli/codex_association.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
+import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:test/test.dart';
 import 'support/runtime_harness.dart';
-import 'codex_process_test.dart' show invoke;
 
 void main() {
   test(
@@ -291,21 +291,31 @@ void main() {
     skip: !Platform.isWindows,
   );
   test(
-    'separate actual Codex adapter processes start and query one hosted task without losing output or repeating approval',
+    'separate clients resolved via AppEndpoint start and query one hosted task without losing output or repeating approval',
     () async {
       final h = await RuntimeHarness.create();
       addTearDown(h.close);
       final request = await h.approve(argv: ['api', 'user', '--method', 'GET']);
       await h.server.close();
       late CredentialExecutionHost host;
+      const appToken =
+          'AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+      const libraryId = 'hosted-test-library-1234';
       final server = await AgentServer.start(
         h.service.agent,
         port: 0,
+        connectionToken: appToken,
+        libraryId: libraryId,
         credentialExecutionHandler: (session, input) =>
             host.execute(session, input),
       );
       host = CredentialExecutionHost(
         port: server.port,
+        connection: AgentConnectionProfile.local(
+          port: server.port,
+          deviceToken: appToken,
+          libraryId: libraryId,
+        ),
         processStarter: (exe, argv, cwd, env) => Process.start(
           exe,
           [
@@ -324,7 +334,7 @@ void main() {
         await server.close();
       });
       final root = await Directory.systemTemp.createTemp(
-        'hosted-codex-association-',
+        'hosted-app-endpoint-',
       );
       addTearDown(() async {
         final actual = await root.resolveSymbolicLinks(),
@@ -333,20 +343,35 @@ void main() {
             !actual.toLowerCase().startsWith(
               '${parent.toLowerCase()}${Platform.pathSeparator}',
             )) {
-          throw StateError('Refusing unexpected test association cleanup');
+          throw StateError('Refusing unexpected test endpoint cleanup');
         }
         await root.delete(recursive: true);
       });
-      final reference = await CodexAssociation(
-        'hosted-test-chat',
-        server.port,
-        h.client.sessionSecret!,
-      ).save(root);
-      Future<Map<String, dynamic>> call(Map<String, dynamic> input) => invoke(
-        'bin/codex_info.dart',
-        {'association': reference, ...input},
-        chat: 'hosted-test-chat',
+      await AppEndpointStore(root.path).publish(
+        AppEndpoint(
+          port: server.port,
+          pid: pid,
+          token: appToken,
+          libraryId: libraryId,
+        ),
       );
+      Future<Map<String, dynamic>> call(Map<String, dynamic> input) async {
+        final endpoint = await discoverAppEndpoint(
+          environment: {'CHIYO_CONNECTION_DIRECTORY': root.path},
+        );
+        expect(endpoint, isNotNull);
+        final client = AgentClient.remote(
+          endpoint!.toLocalProfile(),
+          sessionSecret: h.client.sessionSecret,
+          hostedCredentialExecutions: true,
+        );
+        try {
+          return await client.execute(input);
+        } finally {
+          client.close();
+        }
+      }
+
       final accepted = await call({
         'protocolVersion': 1,
         'command': 'run-use',

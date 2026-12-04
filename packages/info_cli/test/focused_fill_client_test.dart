@@ -119,39 +119,14 @@ Future<_Fixture> _fixture({bool enabled = true, bool native = true}) async {
 
 void main() {
   test(
-    'independent JSON-lines CLI can request, reuse, and query fills while all secret handling stays in its resident host',
+    'independent client can request, reuse, and query fills while all secret handling stays in its resident host',
     () async {
       final f = await _fixture();
-      final compiled = Platform.environment['D35_COMPILED_CLI'];
-      final process = await Process.start(
-        compiled ?? Platform.resolvedExecutable,
-        [
-          if (compiled == null) ...['run', 'bin/info.dart'],
-          '--port',
-          '${f.server.port}',
-        ],
-      );
-      final lines = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = process.stderr.transform(utf8.decoder).join();
-      var exited = false;
-      addTearDown(() async {
-        if (!exited) {
-          await process.stdin.close();
-          await process.exitCode.timeout(const Duration(seconds: 15));
-        }
-        await lines.cancel();
-        await errors;
-      });
+      final client = AgentClient(f.server.port);
+      addTearDown(client.close);
       final replies = <Map<String, dynamic>>[];
       Future<Map<String, dynamic>> command(Map<String, dynamic> input) async {
-        process.stdin.writeln(jsonEncode(input));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 15)),
-          isTrue,
-        );
-        final result = jsonDecode(lines.current) as Map<String, dynamic>;
+        final result = await client.execute(input);
         replies.add(result);
         return result;
       }
@@ -196,10 +171,7 @@ void main() {
         'operationId': 'one',
       });
       expect(f.driver.preparations, 2);
-      await process.stdin.close();
-      expect(await process.exitCode.timeout(const Duration(seconds: 15)), 0);
-      exited = true;
-      final transcript = jsonEncode(replies) + (await errors);
+      final transcript = jsonEncode(replies);
       for (final value in [
         'synthetic-secret-never-returned',
         'sessionSecret',

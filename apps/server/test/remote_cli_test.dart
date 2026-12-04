@@ -1,11 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_remote/connection_profile.dart';
-import 'package:info_remote/automatic_connection.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -13,11 +10,12 @@ import 'package:info_storage/info_storage.dart';
 import 'package:info_workspace/approval_transport.dart';
 import 'package:info_workspace/workspace_approvals.dart';
 import 'package:test/test.dart';
+import 'support/owner_agent_proxy.dart';
 import 'support/tls_fixture.dart';
 
 void main() {
   test(
-    'formal CLI and Codex processes use a restricted remote device through restart and root end',
+    'compiled chiyo CLI uses loopback App endpoint across restart and session end',
     () async {
       final root = await Directory.systemTemp.createTemp('chiyo-remote-cli-');
       addTearDown(() => root.delete(recursive: true));
@@ -39,7 +37,6 @@ void main() {
       var runtime = await OnlineInformationRuntime.open(repository: repo);
       var server = await OnlineServer.start(
         runtime: runtime,
-        devices: AgentDeviceRegistry(repo),
         tls: tls,
         ownerToken: ownerToken,
         serverId: 'remote-cli-synthetic-server',
@@ -51,68 +48,52 @@ void main() {
         token: ownerToken,
         trust: trust,
       );
+      final proxy = await OwnerAgentProxy.start(() => owner);
       final cliDirectory = Directory('../../packages/info_cli').absolute;
-      final executables = <String, String>{};
-      for (final entry in ['info', 'codex_hook', 'codex_info']) {
-        final executable = '${root.path}/$entry';
-        final built = await Process.run(Platform.resolvedExecutable, [
-          'compile',
-          'exe',
-          'bin/$entry.dart',
-          '-o',
-          executable,
-        ], workingDirectory: cliDirectory.path);
-        expect(
-          built.exitCode,
-          0,
-          reason: 'Compile actual CLI: ${built.stderr}',
-        );
-        executables[entry] = executable;
-      }
-      Future<List<Map<String, dynamic>>> invoke(
-        String entry,
-        List<Map<String, Object?>> inputs, {
-        List<String> args = const [],
-        String chat = 'synthetic-root',
+      final executable =
+          '${root.path}/chiyo${Platform.isWindows ? '.exe' : ''}';
+      final built = await Process.run(Platform.resolvedExecutable, [
+        'compile',
+        'exe',
+        'bin/chiyo.dart',
+        '-o',
+        executable,
+      ], workingDirectory: cliDirectory.path);
+      expect(built.exitCode, 0, reason: 'Compile actual CLI: ${built.stderr}');
+
+      final endpointDir = Directory('${root.path}/endpoint');
+      final stateDir = Directory('${root.path}/state');
+
+      Future<(int, Map<String, dynamic>)> runCli(
+        List<String> args, {
+        String? sessionToken,
+        int? expectedExitCode,
       }) async {
-        final process = await Process.start(
-          executables[entry]!,
-          args,
-          workingDirectory: cliDirectory.path,
+        final process = await Process.run(
+          executable,
+          [...args, '--json'],
+          workingDirectory: root.path,
           environment: {
-            'CODEX_THREAD_ID': chat,
-            'CHIYO_CONNECTION_DIRECTORY': '${root.path}/automatic',
+            'CHIYO_CONNECTION_DIRECTORY': endpointDir.path,
+            'CHIYO_STATE_DIR': stateDir.path,
+            if (sessionToken != null) 'CHIYO_SESSION_TOKEN': sessionToken,
           },
         );
-        final output = utf8.decoder.bind(process.stdout).join();
-        final errors = utf8.decoder.bind(process.stderr).join();
-        try {
-          for (final input in inputs) process.stdin.writeln(jsonEncode(input));
-          await process.stdin.close();
+        if (expectedExitCode != null) {
           expect(
-            await process.exitCode.timeout(const Duration(seconds: 25)),
-            0,
-            reason: 'CLI process exit',
+            process.exitCode,
+            expectedExitCode,
+            reason:
+                'exit=${process.exitCode} stdout=${process.stdout} stderr=${process.stderr}',
           );
-          final text = await output;
-          await errors;
-          return const LineSplitter()
-              .convert(text.trim())
-              .map((v) => jsonDecode(v) as Map<String, dynamic>)
-              .toList();
-        } finally {
-          process.kill();
         }
+        final outText = '${process.stdout}'.trim();
+        final decoded = outText.isEmpty
+            ? <String, dynamic>{}
+            : jsonDecode(outText) as Map<String, dynamic>;
+        return (process.exitCode, decoded);
       }
 
-      Future<Map<String, dynamic>> command(
-        String reference,
-        String name,
-        Map<String, Object?> input, {
-        String chat = 'synthetic-root',
-      }) async => (await invoke('codex_info', [
-        {'association': reference, 'command': name, ...input},
-      ], chat: chat)).single;
       try {
         final item = await runtime.run(
           () => runtime.service.owner.createInformation(
@@ -124,162 +105,178 @@ void main() {
             ],
           ),
         );
-        final profiles = PrivateConnectionProfileStore(
-          '${root.path}/automatic',
+        final endpoint = AppEndpoint(
+          port: proxy.server.port,
+          pid: pid,
+          token: proxy.profile.deviceToken,
+          libraryId: proxy.profile.serverId,
         );
-        final ownerProfile = ConnectionProfile(
-          address: address.toString(),
-          token: ownerToken,
-          serverId: owner.serverId,
-          certificate: await File(fixture.ca).readAsString(),
-        );
-        await profiles.saveConnected(ownerProfile, owner);
-        final connectionFile = (await discoverAgentConnection(
-          environment: {'CHIYO_CONNECTION_DIRECTORY': profiles.directory},
-        ))!;
-        final profile = await AgentConnectionProfile.read(connectionFile);
+        await AppEndpointStore(endpointDir.path).publish(endpoint);
         expect(
-          (await connectionFile.readAsString()).contains(ownerToken),
+          await File('${endpointDir.path}/agent-connection.json').exists(),
           isFalse,
         );
-        final published = await File(
-          '${profiles.directory}/active.json',
-        ).readAsString();
-        await profiles.saveConnected(ownerProfile, owner);
         expect(
-          await File('${profiles.directory}/active.json').readAsString(),
-          published,
-        );
-        expect(await AgentDeviceRegistry(repo).metadata(), hasLength(1));
-        final discovery = await invoke('info', [
-          {'command': 'capabilities'},
-          {'command': 'directory-list'},
-          {'command': 'catalog'},
-          {'command': 'plugin-list'},
-          {'command': 'template-list'},
-        ]);
-        expect(discovery, hasLength(5));
-        expect(discovery.every((r) => r['status'] == 'ok'), isTrue);
-        expect(
-          jsonEncode(discovery).contains('SYNTHETIC_SELECTED_VALUE'),
-          isFalse,
-        );
-        final start = (await invoke(
-          'codex_hook',
-          [
-            {
-              'hook_event_name': 'SessionStart',
-              'source': 'startup',
-              'session_id': 'synthetic-root',
-            },
-          ],
-          args: ['--state-root', '${root.path}/state'],
-        )).single;
-        final reference =
-            jsonDecode(
-                  start['hookSpecificOutput']['additionalContext'] as String,
-                )['association']
-                as String;
-        final requestedFields = [
-          for (final f in item.fields) {'itemId': item.id, 'fieldId': f.id},
-        ];
-        final input = {
-          'operationId': 'request-once',
-          'purpose': 'Verify selected fields',
-          'fields': requestedFields,
-        };
-        final pending = await command(reference, 'request', input);
-        final requestId = pending['requestId'] as String;
-        expect(pending['status'], 'pending');
-        expect(
-          (await command(reference, 'request', input))['requestId'],
-          requestId,
-        );
-        expect(
-          (await command(reference, 'request-status', {
-            'operationId': 'request-once',
-          }))['requestId'],
-          requestId,
-        );
-        expect(
-          (await command(reference, 'wait', {
-            'requestId': requestId,
-            'timeoutMs': 10,
-          }))['waitTimedOut'],
+          await File('${endpointDir.path}/app-endpoint.json').exists(),
           isTrue,
         );
-        expect(
-          (await command(reference, 'read', {
-            'requestId': requestId,
-            'itemId': item.id,
-            'fieldId': item.fields.first.id,
-          }))['status'],
-          'pending',
+
+        final (startCode, started) = await runCli([
+          'chat',
+          'start',
+          '--agent',
+          'Trial Agent',
+          '--label',
+          'Remote CLI proof',
+        ], expectedExitCode: 0);
+        expect(startCode, 0);
+        final sessionData = started['data'] as Map<String, dynamic>;
+        final sessionToken = sessionData['sessionToken'] as String;
+        expect(sessionToken, isNotEmpty);
+
+        for (final cmd in [
+          ['connection', 'show'],
+          ['catalog', 'list'],
+          ['directories', 'list'],
+          ['templates', 'list'],
+        ]) {
+          final (_, result) = await runCli(
+            cmd,
+            sessionToken: sessionToken,
+            expectedExitCode: 0,
+          );
+          expect(result['ok'], isTrue, reason: jsonEncode(result));
+          final encoded = jsonEncode(result);
+          expect(encoded, isNot(contains('SYNTHETIC_SELECTED_VALUE')));
+          expect(encoded, isNot(contains(ownerToken)));
+        }
+
+        final fieldsFile = File('${root.path}/fields.json');
+        await fieldsFile.writeAsString(
+          jsonEncode({
+            'fields': [
+              for (final f in item.fields) {'itemId': item.id, 'fieldId': f.id},
+            ],
+          }),
         );
+        final (_, req1) = await runCli([
+          'access',
+          'request',
+          '--input',
+          fieldsFile.path,
+          '--purpose',
+          'Verify selected fields',
+          '--operation',
+          'request-once',
+        ], sessionToken: sessionToken);
+        final requestId = (req1['data'] as Map<String, dynamic>)['requestId'] as String;
+        expect(requestId, isNotEmpty);
+
+        final (_, req2) = await runCli(
+          [
+            'access',
+            'request',
+            '--input',
+            fieldsFile.path,
+            '--purpose',
+            'Verify selected fields',
+            '--operation',
+            'request-once',
+          ],
+          sessionToken: sessionToken,
+          expectedExitCode: 0,
+        );
+        expect(
+          (req2['data'] as Map<String, dynamic>)['requestId'],
+          requestId,
+        );
+
+        final (waitCode, timedOut) = await runCli([
+          'requests',
+          'wait',
+          requestId,
+          '--timeout',
+          '0',
+        ], sessionToken: sessionToken);
+        expect(waitCode, isNot(0));
+        expect(
+          (timedOut['error'] as Map<String, dynamic>?)?['code'] ??
+              (timedOut['data'] as Map<String, dynamic>?)?['waitTimedOut'],
+          isNotNull,
+        );
+
+        final (pendingCode, pendingRead) = await runCli([
+          'access',
+          'read',
+          '--request',
+          requestId,
+          '--item',
+          item.id,
+          '--field',
+          item.fields.first.id,
+        ], sessionToken: sessionToken);
+        expect(pendingCode, isNot(0), reason: jsonEncode(pendingRead));
+
         final review = approvalDetailFromJson(
           await owner.request(
             'GET',
-            '/v1/owner/approvals/${Uri.encodeComponent(requestId)}',
+            '/v1/owner/approvals/details/${Uri.encodeComponent(requestId)}',
           ),
-        );
-        final decision = WorkspaceApprovalChange(
-          operationId: 'approve-cli',
-          requestId: requestId,
-          reviewToken: review.reviewToken,
-          action: WorkspaceApprovalAction.approve,
-          selected: [review.scopes.first.id],
-          fieldMinutes: 10,
         );
         await owner.request(
           'POST',
           '/v1/owner/approvals/decisions',
-          approvalChangeToJson(decision),
+          approvalChangeToJson(
+            WorkspaceApprovalChange(
+              operationId: 'approve-cli',
+              requestId: requestId,
+              reviewToken: review.reviewToken,
+              action: WorkspaceApprovalAction.approve,
+              selected: [review.scopes.first.id],
+              fieldMinutes: 10,
+            ),
+          ),
         );
+
+        final (_, waited) = await runCli([
+          'requests',
+          'wait',
+          requestId,
+          '--timeout',
+          '2',
+        ], sessionToken: sessionToken, expectedExitCode: 0);
         expect(
-          (await command(reference, 'wait', {
-            'requestId': requestId,
-            'timeoutMs': 1000,
-          }))['status'],
+          (waited['data'] as Map<String, dynamic>)['status'],
           'approved',
         );
-        final claimed = await command(reference, 'claim', {
-          'requestId': requestId,
-        });
-        expect(claimed['status'], 'ok');
-        expect(claimed.containsKey('token'), isFalse);
-        expect(claimed.containsKey('sessionSecret'), isFalse);
-        Future<Map<String, dynamic>> read(
-          String ref, {
-          String chat = 'synthetic-root',
-          bool other = false,
-        }) => command(ref, 'read', {
-          'requestId': requestId,
-          'itemId': item.id,
-          'fieldId': other ? item.fields.last.id : item.fields.first.id,
-        }, chat: chat);
-        expect((await read(reference))['value'], 'SYNTHETIC_SELECTED_VALUE');
-        expect((await read(reference, other: true))['status'], 'unauthorized');
-        final delegated = await command(reference, 'delegate', {
-          'childChatId': 'synthetic-child',
-        });
-        final child = delegated['privateAssociation'] as String;
+
+        final (_, readFirst) = await runCli([
+          'access',
+          'read',
+          '--request',
+          requestId,
+          '--item',
+          item.id,
+          '--field',
+          item.fields.first.id,
+        ], sessionToken: sessionToken, expectedExitCode: 0);
         expect(
-          (await read(child, chat: 'synthetic-child'))['value'],
+          (readFirst['data'] as Map<String, dynamic>)['value'],
           'SYNTHETIC_SELECTED_VALUE',
         );
-        expect(
-          (await read(reference, chat: 'synthetic-other'))['status'],
-          'association_unavailable',
-        );
-        final childEnd = (await invoke(
-          'codex_hook',
-          [
-            {'hook_event_name': 'SessionEnd', 'session_id': 'synthetic-child'},
-          ],
-          args: ['--state-root', '${root.path}/state'],
-        )).single;
-        expect(childEnd['systemMessage'], contains('no_active_session'));
-        expect((await read(reference))['status'], 'ok');
+
+        final (secondCode, readSecond) = await runCli([
+          'access',
+          'read',
+          '--request',
+          requestId,
+          '--item',
+          item.id,
+          '--field',
+          item.fields.last.id,
+        ], sessionToken: sessionToken);
+        expect(secondCode, isNot(0), reason: jsonEncode(readSecond));
+
         owner.close();
         await server.close();
         await runtime.close();
@@ -291,7 +288,6 @@ void main() {
         runtime = await OnlineInformationRuntime.open(repository: repo);
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: ownerToken,
           serverId: 'remote-cli-synthetic-server',
@@ -302,58 +298,79 @@ void main() {
           token: ownerToken,
           trust: trust,
         );
-        expect((await read(reference))['value'], 'SYNTHETIC_SELECTED_VALUE');
+
+        await runCli(
+          ['chat', 'show'],
+          sessionToken: sessionToken,
+          expectedExitCode: 0,
+        );
+        final (_, afterRestart) = await runCli([
+          'access',
+          'read',
+          '--request',
+          requestId,
+          '--item',
+          item.id,
+          '--field',
+          item.fields.first.id,
+        ], sessionToken: sessionToken, expectedExitCode: 0);
         expect(
-          (await read(child, chat: 'synthetic-child'))['value'],
+          (afterRestart['data'] as Map<String, dynamic>)['value'],
           'SYNTHETIC_SELECTED_VALUE',
         );
         expect(repo.grantHistory, hasLength(1));
-        // Existing associations and end records pin their own original device and
-        // server. Removing the bootstrap file cannot redirect or orphan them.
-        await connectionFile.delete();
-        final ended = (await invoke(
-          'codex_hook',
-          [
-            {'hook_event_name': 'SessionEnd', 'session_id': 'synthetic-root'},
-          ],
-          args: ['--state-root', '${root.path}/state'],
-        )).single;
-        expect(ended['systemMessage'], contains('ended'));
-        expect((await read(reference))['status'], 'unauthorized');
+
+        await runCli(
+          ['chat', 'end'],
+          sessionToken: sessionToken,
+          expectedExitCode: 0,
+        );
+        final (afterEndCode, afterEnd) = await runCli([
+          'access',
+          'read',
+          '--request',
+          requestId,
+          '--item',
+          item.id,
+          '--field',
+          item.fields.first.id,
+        ], sessionToken: sessionToken);
+        expect(afterEndCode, 3, reason: jsonEncode(afterEnd));
+
+        await AppEndpointStore(endpointDir.path).clearIfOwned(endpoint);
+        final (downCode, down) = await runCli([
+          'chat',
+          'start',
+          '--agent',
+          'Trial Agent',
+          '--label',
+          'App down check',
+        ]);
+        expect(downCode, 3, reason: jsonEncode(down));
         expect(
-          (await read(child, chat: 'synthetic-child'))['status'],
-          'unauthorized',
+          (down['error'] as Map<String, dynamic>?)?['code'],
+          'app_not_running',
         );
-        final wrong = AgentConnectionProfile(
-          address: address,
-          deviceToken: profile.deviceToken,
-          serverId: 'another-synthetic-server',
-          certificate: profile.certificate,
-        );
-        final wrongFile = await wrong.saveIn(Directory('${root.path}/wrong'));
-        expect(
-          (await invoke(
-            'info',
-            [
-              {'command': 'catalog'},
-            ],
-            args: ['--connection', wrongFile.path],
-          )).single['status'],
-          'server_changed',
-        );
-        final stored = await Directory(
-          '${root.path}/state',
-        ).list().where((f) => f is File).cast<File>().toList();
-        for (final f in stored) {
-          expect((await f.readAsString()).contains(ownerToken), isFalse);
+
+        if (await stateDir.exists()) {
+          final stored = await stateDir
+              .list(recursive: true)
+              .where((e) => e is File)
+              .cast<File>()
+              .toList();
+          for (final f in stored) {
+            expect((await f.readAsString()).contains(ownerToken), isFalse);
+          }
         }
       } finally {
+        await proxy.close();
         owner.close();
         await server.close();
         await runtime.close();
         await repo.close();
       }
     },
+    skip: Platform.isWindows ? 'Requires POSIX server secrets' : false,
     timeout: const Timeout(Duration(minutes: 2)),
   );
 }

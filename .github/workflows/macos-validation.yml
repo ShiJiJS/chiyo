@@ -52,15 +52,18 @@ jobs:
       - name: Analyze, test and compile the macOS release
         shell: pwsh
         run: ./scripts/check.ps1 -FlutterBin "$env:GITHUB_WORKSPACE/.ci/flutter/bin" -MacosRelease
-      - name: Compile the uninstalled Codex bundle and test its subprocesses
+      - name: Compile the unified chiyo CLI and test its subprocesses
         shell: pwsh
         working-directory: packages/info_cli
         run: |
-          dart run tool/prepare_codex.dart ../../build/codex-ci
-          if ($LASTEXITCODE -ne 0) { throw 'Codex bundle compilation failed.' }
-          $env:INFO_TEST_BUNDLE = "$env:GITHUB_WORKSPACE/build/codex-ci"
-          dart test test/codex_process_test.dart
-          if ($LASTEXITCODE -ne 0) { throw 'Compiled Codex subprocess tests failed.' }
+          New-Item -ItemType Directory -Force -Path ../../build/chiyo-ci | Out-Null
+          dart compile exe bin/chiyo.dart -o ../../build/chiyo-ci/chiyo
+          if ($LASTEXITCODE -ne 0) { throw 'chiyo CLI compilation failed.' }
+          dart compile exe bin/runtime_worker.dart -o ../../build/chiyo-ci/info-runtime-worker
+          if ($LASTEXITCODE -ne 0) { throw 'runtime worker compilation failed.' }
+          $env:CHIYO_TEST_EXECUTABLE = "$env:GITHUB_WORKSPACE/build/chiyo-ci/chiyo"
+          dart test test/chiyo_cli_test.dart
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled chiyo CLI tests failed.' }
 
   windows:
     if: github.event_name == 'workflow_dispatch' && inputs.platform == 'windows'

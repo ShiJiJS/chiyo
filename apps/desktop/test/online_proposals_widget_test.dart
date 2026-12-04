@@ -18,14 +18,13 @@ import 'package:info_desktop/workspace/template_record_content.dart';
 import 'package:info_desktop/workspace/remote_workspace_source.dart';
 import 'package:info_desktop/workspace/workspace_app.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
 import 'package:info_storage/info_storage.dart';
+import '../../server/test/support/owner_agent_proxy.dart';
 import '../../server/test/support/tls_fixture.dart';
 import 'support/online_ui_harness.dart';
 
@@ -110,7 +109,6 @@ void main() {
         runtime = await core.OnlineInformationRuntime.open(repository: repo);
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: 'online-proposal-ui-synthetic',
@@ -120,19 +118,9 @@ void main() {
           token: token,
           trust: trust,
         );
-        final enrolled = await independent.request(
-          'POST',
-          '/v1/owner/devices',
-          {'operationId': 'enroll', 'name': 'Synthetic UI CLI'},
-        );
-        cli = AgentClient.remote(
-          AgentConnectionProfile(
-            address: independent.address,
-            deviceToken: enrolled['deviceToken'] as String,
-            serverId: independent.serverId,
-            certificate: await File(fixture.ca).readAsString(),
-          ),
-        );
+        final agentProxy = await OwnerAgentProxy.start(() => independent);
+        addTearDown(agentProxy.close);
+        cli = AgentClient.remote(agentProxy.profile);
         expect(
           (await cli.execute({
             'command': 'session',

@@ -5,7 +5,6 @@ library;
 // behavior is covered by the explicit existing-NAS desktop checks.
 import 'dart:convert';
 import 'dart:io';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_remote/owner_client.dart';
 import 'package:info_server/mounted_database_key_store.dart';
@@ -41,7 +40,6 @@ void main() {
       final runtime = await OnlineInformationRuntime.open(repository: repo);
       final service = runtime.service;
       final server = await OnlineServer.start(
-        devices: AgentDeviceRegistry(repo),
         runtime: runtime,
         tls: tls,
         ownerToken: token,

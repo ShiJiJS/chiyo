@@ -9,10 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:info_core/info_core.dart' as core;
 import 'package:info_desktop/online_desktop_launcher.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/connection_profile.dart';
-import 'package:info_remote/agent_connection.dart';
-import 'package:info_remote/automatic_connection.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -39,16 +37,15 @@ void main() {
       late OnlineServer server;
       late HttpClient http;
       late PrivateConnectionProfileStore profiles;
-      late String device;
+      late AppEndpoint endpoint;
       late core.InformationItem item;
       Future<Map<String, dynamic>> agent(
         String path,
         Map<String, Object?> body,
       ) async {
-        final request = await http.postUrl(
-          Uri.parse('https://127.0.0.1:${server.port}/v1/agent$path'),
-        );
-        request.headers.set('authorization', 'Bearer $device');
+        final request = await http.post('127.0.0.1', endpoint.port, path);
+        request.headers.set('authorization', 'Bearer ${endpoint.token}');
+        request.headers.set('x-chiyo-server-id', endpoint.libraryId);
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode(body));
         final response = await request.close();
@@ -78,8 +75,6 @@ void main() {
         final tls = SecurityContext()
           ..useCertificateChain(fixture.certificate)
           ..usePrivateKey(fixture.privateKey);
-        final trust = SecurityContext(withTrustedRoots: false)
-          ..setTrustedCertificates(fixture.ca);
         final token = base64Url
             .encode(
               await File('${root.path}/secrets/owner.token').readAsBytes(),
@@ -96,10 +91,8 @@ void main() {
             const core.FieldInput('登录账号', '', 'PRIVATE_UNSELECTED'),
           ]),
         );
-        final devices = AgentDeviceRegistry(repo);
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: devices,
           tls: tls,
           ownerToken: token,
           serverId: 'online-approval-synthetic',
@@ -113,7 +106,7 @@ void main() {
             certificate: await File(fixture.ca).readAsString(),
           ),
         );
-        http = HttpClient(context: trust);
+        http = HttpClient();
       });
       try {
         await t.pumpWidget(OnlineDesktopLauncher(profiles: profiles));
@@ -125,21 +118,16 @@ void main() {
         );
         expect(find.byTooltip('AI 接入'), findsNothing);
         await t.runAsync(() async {
-          final file = (await discoverAgentConnection(
+          endpoint = (await discoverAppEndpoint(
             environment: {'CHIYO_CONNECTION_DIRECTORY': profiles.directory},
           ))!;
-          final profile = await AgentConnectionProfile.read(file);
-          device = profile.deviceToken;
           expect(
-            (await file.readAsString()).contains(
-              (await profiles.read())!.token,
-            ),
+            endpoint.token.contains((await profiles.read())!.token),
             isFalse,
           );
-          expect(await AgentDeviceRegistry(repo).metadata(), hasLength(1));
+          expect(endpoint.libraryId, 'online-approval-synthetic');
         });
-        // A complete App restart reuses the published device without a setup
-        // dialog, rather than silently enrolling another device.
+        // A complete App restart re-publishes its local App endpoint without a setup dialog.
         await t.pumpWidget(const SizedBox.shrink());
         await t.pump();
         await t.pumpWidget(OnlineDesktopLauncher(profiles: profiles));
@@ -150,11 +138,10 @@ void main() {
               .isNotEmpty,
         );
         await t.runAsync(() async {
-          final file = (await discoverAgentConnection(
+          endpoint = (await discoverAppEndpoint(
             environment: {'CHIYO_CONNECTION_DIRECTORY': profiles.directory},
           ))!;
-          expect((await AgentConnectionProfile.read(file)).deviceToken, device);
-          expect(await AgentDeviceRegistry(repo).metadata(), hasLength(1));
+          expect(endpoint.libraryId, 'online-approval-synthetic');
         });
         await t.runAsync(() => t.tap(find.text('访问审批').first));
         await until(

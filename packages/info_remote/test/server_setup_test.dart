@@ -11,7 +11,6 @@ import 'package:info_server/server_configuration.dart';
 import 'package:info_server/owner_authentication.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:test/test.dart';
 
@@ -43,7 +42,6 @@ void main() {
       var runtime = await OnlineInformationRuntime.open(repository: repository);
       var server = await OnlineServer.start(
         runtime: runtime,
-        devices: AgentDeviceRegistry(repository),
         tls: config.tls,
         ownerToken: config.ownerToken,
         serverId: config.serverId,
@@ -171,7 +169,6 @@ void main() {
       runtime = await OnlineInformationRuntime.open(repository: repository);
       server = await OnlineServer.start(
         runtime: runtime,
-        devices: AgentDeviceRegistry(repository),
         tls: reopened.tls,
         ownerToken: reopened.ownerToken,
         serverId: reopened.serverId,

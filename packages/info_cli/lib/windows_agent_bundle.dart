@@ -16,17 +16,12 @@ class WindowsAgentBundle {
     'app/info-runtime-worker.exe',
     'app/info-focus-broker.exe',
     'cli/chiyo.exe',
-    'cli/info.exe',
-    'cli/info-codex.exe',
-    'cli/info-codex-hook.exe',
     'cli/info-runtime-worker.exe',
-    'cli/info-prepare-codex.exe',
     'cli/template/SKILL.md',
     'cli/template/references/credential-use.md',
     'cli/template/references/information-files.md',
     'cli/template/references/information-file-intake.md',
     'cli/template/references/remote-connection.md',
-    'CODEX-INTEGRATION.md',
   };
   String _path(String path) => path.replaceAll('\\', '/').toLowerCase();
   Future<File> _file(String root, String relative) async {

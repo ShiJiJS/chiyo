@@ -1,4 +1,3 @@
-import 'package:info_server/agent_devices.dart';
 import 'support/tls_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -34,7 +33,6 @@ void main() {
       );
       var runtime = await OnlineInformationRuntime.open(repository: repo);
       var server = await OnlineServer.start(
-        devices: AgentDeviceRegistry(repo),
         runtime: runtime,
         tls: tls,
         ownerToken: token,
@@ -133,7 +131,6 @@ void main() {
         );
         runtime = await OnlineInformationRuntime.open(repository: repo);
         server = await OnlineServer.start(
-          devices: AgentDeviceRegistry(repo),
           runtime: runtime,
           tls: tls,
           ownerToken: token,

@@ -11,13 +11,12 @@ import 'package:info_core/info_core.dart' as core;
 import 'package:info_desktop/workspace/proposals_controller.dart';
 import 'package:info_desktop/workspace/remote_workspace_proposals.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
 import 'package:info_storage/info_storage.dart';
+import '../../server/test/support/owner_agent_proxy.dart';
 import '../../server/test/support/tls_fixture.dart';
 
 class _RealHttp extends HttpOverrides {}
@@ -52,7 +51,6 @@ void main() {
         const serverId = 'proposal-response-loss-synthetic';
         final server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: serverId,
@@ -62,18 +60,9 @@ void main() {
           token: token,
           trust: trust,
         );
-        final device = await direct.request('POST', '/v1/owner/devices', {
-          'operationId': 'enroll',
-          'name': 'Synthetic CLI',
-        });
-        final cli = AgentClient.remote(
-          AgentConnectionProfile(
-            address: direct.address,
-            deviceToken: device['deviceToken'] as String,
-            serverId: serverId,
-            certificate: await File(fixture.ca).readAsString(),
-          ),
-        );
+        final agentProxy = await OwnerAgentProxy.start(() => direct);
+        addTearDown(agentProxy.close);
+        final cli = AgentClient.remote(agentProxy.profile);
         final upstream = HttpClient(context: trust);
         final proxy = await HttpServer.bindSecure(
           InternetAddress.loopbackIPv4,

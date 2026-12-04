@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/owner_client.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/server_configuration.dart';
@@ -154,19 +153,6 @@ Future<void> main(List<String> args) async {
           ],
         },
       );
-      final enrolled = await client.request('POST', '/v1/owner/devices', {
-        'operationId': 'independent-agent-device',
-        'name': '独立 Agent 合成设备',
-      });
-      final profile = AgentConnectionProfile(
-        address: client.address,
-        deviceToken: enrolled['deviceToken'] as String,
-        serverId: client.serverId,
-        certificate: await File('${private.path}/ca.pem').readAsString(),
-      );
-      final file = await profile.saveIn(
-        Directory('${root.path}/agent/connection'),
-      );
       await manifestFile.writeAsString(
         jsonEncode({
           ...manifest,
@@ -174,7 +160,7 @@ Future<void> main(List<String> args) async {
           'serverId': client.serverId,
         }),
       );
-      stdout.writeln(jsonEncode({'state': 'seeded', 'profilePath': file.path}));
+      stdout.writeln(jsonEncode({'state': 'seeded', 'serverId': client.serverId}));
     } else if (command == 'pending' || command == 'all') {
       stdout.writeln(
         jsonEncode(
@@ -195,7 +181,7 @@ Future<void> main(List<String> args) async {
       final detail = approvalDetailFromJson(
         await client.request(
           'GET',
-          '/v1/owner/approvals/${Uri.encodeComponent(args[2])}',
+          '/v1/owner/approvals/details/${Uri.encodeComponent(args[2])}',
         ),
       );
       final selected = detail.scopes

@@ -56,6 +56,7 @@ extension OwnerLibraryBackup on OwnerAccess {
       final result = await action();
       if (restore) {
         _service._sessions.clear();
+        _service._sessionMetadata.clear();
         _service._sessionBindings.clear();
         _service._endCapabilities.clear();
         _service._endedSessions.clear();

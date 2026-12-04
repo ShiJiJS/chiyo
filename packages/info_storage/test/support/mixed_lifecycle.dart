@@ -45,11 +45,8 @@ class LifecycleAdapters {
     final supplied = Platform.environment['INFO_TEST_BUNDLE'];
     final output = supplied ?? root.path;
     final entries = {
-      if (supplied == null) ...{
-        'info-codex': 'bin/codex_info.dart',
-        'info-codex-hook': 'bin/codex_hook.dart',
+      if (supplied == null)
         'info-runtime-worker': 'bin/runtime_worker.dart',
-      },
       'lifecycle-host': 'test/support/mixed_lifecycle_host.dart',
     };
     try {
@@ -67,14 +64,8 @@ class LifecycleAdapters {
           );
         }
       }
-      for (final name in [
-        'info-codex',
-        'info-codex-hook',
-        'info-runtime-worker',
-      ]) {
-        if (!await File('$output/$name$suffix').exists()) {
-          throw StateError('Incomplete lifecycle input bundle');
-        }
+      if (!await File('$output/info-runtime-worker$suffix').exists()) {
+        throw StateError('Incomplete lifecycle input bundle');
       }
       return LifecycleAdapters._(
         root,
@@ -236,7 +227,7 @@ class MixedLifecycle {
   late ExecutableIdentity executable;
   late InformationItem item;
   late ManagedCredential password, credentialFile;
-  String? association;
+  String? sessionSecret, endCapability;
   final privateReferences = <String>[];
   String? ordinaryRequest, fillRequest, commandRequest, executionId;
   Map<String, dynamic>? documentCopy;
@@ -284,17 +275,28 @@ class MixedLifecycle {
         );
     password = await publish(password);
     credentialFile = await publish(credentialFile);
-    final started = await hook({
-      'hook_event_name': 'SessionStart',
-      'source': 'startup',
-      'session_id': chat,
-    });
-    association =
-        jsonDecode(
-              started['hookSpecificOutput']['additionalContext'] as String,
-            )['association']
-            as String;
-    privateReferences.add(association!);
+    final started = await _post('/session/lifecycle', {'chatLabel': chat});
+    expect(started['status'], 'ok');
+    sessionSecret = started['sessionSecret'] as String;
+    endCapability = started['endCapability'] as String;
+    privateReferences.addAll([sessionSecret!, endCapability!]);
+  }
+
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final http = HttpClient();
+    try {
+      final request = await http.post('127.0.0.1', server.port, path);
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+      final response = await request.close();
+      final text = await response.transform(utf8.decoder).join();
+      return jsonDecode(text) as Map<String, dynamic>;
+    } finally {
+      http.close(force: true);
+    }
   }
 
   Future<void> _open({int port = 0}) async {
@@ -348,48 +350,47 @@ class MixedLifecycle {
     expect(raw, isNot(contains('"endCapability"')));
   }
 
-  Future<Map<String, dynamic>> invoke(
-    String executable,
-    Map<String, dynamic> data, {
-    List<String> args = const [],
-  }) async {
-    final process = await Process.start(
-      '${adapters.bundle}/$executable${LifecycleAdapters.suffix}',
-      args,
-      environment: {'CODEX_THREAD_ID': chat},
-    );
-    final stdout = process.stdout.transform(utf8.decoder).join(),
-        stderr = process.stderr.transform(utf8.decoder).join();
-    var exited = false;
-    try {
-      process.stdin.writeln(jsonEncode(data));
-      await process.stdin.close();
-      expect(await process.exitCode.timeout(const Duration(seconds: 20)), 0);
-      exited = true;
-      final raw = await stdout, errors = await stderr;
-      checkOutput('$raw$errors');
-      expect(errors, isEmpty);
-      return jsonDecode(raw) as Map<String, dynamic>;
-    } finally {
-      if (!exited) {
-        process.kill();
-        await process.exitCode.timeout(const Duration(seconds: 5));
-      }
-    }
+  Future<Map<String, dynamic>> endChat() async {
+    final reply = await _post('/session/end', {
+      'endCapability': endCapability!,
+    });
+    checkOutput(jsonEncode(reply));
+    return reply;
   }
 
-  Future<Map<String, dynamic>> hook(Map<String, dynamic> data) => invoke(
-    'info-codex-hook',
-    data,
-    args: [
-      '--port',
-      '${server.port}',
-      '--state-root',
-      '${root.path}/associations',
-    ],
-  );
-  Future<Map<String, dynamic>> call(Map<String, dynamic> input) =>
-      invoke('info-codex', {'association': association, ...input});
+  Future<Map<String, dynamic>> openNewChat() async {
+    final reply = await _post('/session/start', {
+      'agentName': 'Lifecycle Agent',
+      'chatLabel': chat,
+    });
+    if (reply['sessionToken'] case final String token) {
+      sessionSecret = token;
+      privateReferences.add(token);
+    }
+    return reply;
+  }
+
+  Future<Map<String, dynamic>> call(Map<String, dynamic> input) async {
+    final command = input['command'];
+    final (path, extra) = switch (command) {
+      'request' => ('/request', {'protocolVersion': 2}),
+      'request-use' => ('/credential-use/request', {'protocolVersion': 2}),
+      'file-fetch' => ('/information-file/fetch', {'protocolVersion': 2}),
+      'fill-use' => ('/credential-use/fill', {'protocolVersion': 2}),
+      'run-use' ||
+      'execution-status' ||
+      'execution-output' ||
+      'cleanup-use' => ('/credential-use/hosted', {'protocolVersion': 2}),
+      _ => throw UnsupportedError('Unsupported lifecycle command: $command'),
+    };
+    final reply = await _post(path, {
+      'sessionSecret': sessionSecret!,
+      ...extra,
+      ...input,
+    });
+    checkOutput(jsonEncode(reply));
+    return reply;
+  }
   Map<String, dynamic> fetch(String operation) => {
     'command': 'file-fetch',
     'requestId': ordinaryRequest,

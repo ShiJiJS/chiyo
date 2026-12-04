@@ -50,13 +50,14 @@ extension _ChiyoExec on ChiyoCli {
             previous!.payload['prepared'] as Map<String, dynamic>,
           )
         : await DeviceCredentialLaunch.prepareProgram(plan);
+    final session = await _sessionInfo(client);
     final intent = await _intents.remember('exec-request', {
       'command': 'program-request',
       ...requested.presentation.toProtocolJson(),
       'launch': plan.toJson(),
       'prepared': prepared.toPrivateJson(),
-      'agentName': _activeContext.agentName,
-      'externalChatId': _activeContext.chatId,
+      'agentName': session.agentName,
+      'externalChatId': session.chatId,
       'submissionVersion': 1,
     }, operationId: id);
     return _continueProgram(client, intent);

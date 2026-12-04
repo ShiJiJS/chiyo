@@ -7,14 +7,13 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_cli/device_credential_batch_host.dart';
 import 'package:info_cli/chrome_browser_fill.dart';
 import 'package:info_cli/private_device_state.dart';
 import 'package:info_core/credential_batch_protocol.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_remote/agent_connection.dart';
-import 'package:info_remote/automatic_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:test/test.dart';
 
 import '../../../apps/server/test/support/tls_fixture.dart';
@@ -31,14 +30,6 @@ void main() {
   test(
     'browser inspection refusals reach the CLI before any request or material preparation',
     () async {
-      final context = File('${f.root.path}/chat/context.json');
-      await ChiyoContext(
-        chatId: 'synthetic-preflight',
-        agentName: 'Synthetic Agent',
-        secret: f.session,
-        port: f.profile.address.port,
-        connection: f.profile,
-      ).saveNew(context);
       var caseNumber = 0;
       for (final via in ['ego', 'chrome']) {
         for (final (code, expected, exit) in [
@@ -53,8 +44,9 @@ void main() {
           final result =
               await ChiyoCli(
                 environment: {
-                  'CHIYO_CONTEXT': context.path,
+                  'CHIYO_SESSION_TOKEN': f.session,
                   'CHIYO_CONNECTION_DIRECTORY': f.root.path,
+                  'CHIYO_STATE_DIR': '${f.root.path}/state',
                 },
               ).run([
                 'fill',
@@ -1191,15 +1183,13 @@ void main() {
     },
   );
   test(
-    'HTTPS remote configuration uses the same original profile and bound server',
+    'loopback App endpoint uses pinned libraryId and local paths for Server Sync forwarding',
     () async {
-      await f.close();
-      f = await _Fixture.start(remote: true);
       final id = await f.request();
       await f.approve(id, ['b1', 'b2']);
-      await f.run(id, 'remote');
-      expect((await f.done('remote'))['executionState'], 'filled');
-      expect(f.paths.every((p) => p.startsWith('/v1/agent/')), true);
+      await f.run(id, 'app-endpoint');
+      expect((await f.done('app-endpoint'))['executionState'], 'filled');
+      expect(f.paths.every((p) => !p.startsWith('/v1/agent/')), true);
       expect(f.browser.fills, 2);
     },
   );
@@ -1524,7 +1514,9 @@ class _Fixture {
         throw const CredentialUseFailure('session_mismatch');
       }
       Map<String, Object?> result;
-      if (path == '/capabilities') {
+      if (path == '/health') {
+        result = {'status': 'ok'};
+      } else if (path == '/capabilities') {
         result = {
           'status': 'ok',
           'capabilities': [
@@ -1541,6 +1533,8 @@ class _Fixture {
           'status': {session, stranger}.contains(body['sessionSecret'])
               ? 'ok'
               : 'unauthorized',
+          'chatId': 'synthetic-history',
+          'agentName': 'Synthetic Agent',
         };
       } else if (path == '/operations/show') {
         result = service.agent.showOwnOperation(
@@ -1600,8 +1594,16 @@ class _Fixture {
     );
   }
 
-  Future<void> publish(AgentConnectionProfile value) =>
-      AutomaticConnectionStore(root.path).publish({'mode': 'synthetic'}, value);
+  Future<void> publish(AgentConnectionProfile value) => AppEndpointStore(
+    root.path,
+  ).publish(
+    AppEndpoint(
+      port: value.address.port,
+      pid: pid,
+      token: value.deviceToken,
+      libraryId: value.serverId,
+    ),
+  );
   Map<String, dynamic> plan({Map<String, dynamic>? destination}) => {
     'purpose': 'Synthetic login',
     'agentName': 'Synthetic Agent',
@@ -1642,21 +1644,12 @@ class _Fixture {
     profile,
     directory: root,
   ).execute(session ?? this.session, input);
-  Future<ChiyoRunResult> cli(List<String> arguments) async {
-    final context = File('${root.path}/chat/context.json');
-    if (!await context.exists()) {
-      await ChiyoContext(
-        chatId: 'synthetic-history',
-        agentName: 'Synthetic Agent',
-        secret: session,
-        port: profile.address.port,
-        connection: profile,
-      ).saveNew(context);
-    }
+  Future<ChiyoRunResult> cli(List<String> arguments) {
     return ChiyoCli(
       environment: {
-        'CHIYO_CONTEXT': context.path,
+        'CHIYO_SESSION_TOKEN': session,
         'CHIYO_CONNECTION_DIRECTORY': root.path,
+        'CHIYO_STATE_DIR': '${root.path}/state',
       },
     ).run([...arguments, '--json']);
   }

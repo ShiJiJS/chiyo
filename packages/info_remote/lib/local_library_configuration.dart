@@ -62,15 +62,9 @@ final class LocalLibraryConfiguration {
     libraryId: serverId,
   );
 
-  Future<void> publish(AgentConnectionProfile connection) async {
-    if (!connection.isLocal || connection.serverId != serverId) {
-      throw const RemoteFailure('invalid_profile');
-    }
+  Future<void> publishOwnerMode() async {
     await AutomaticConnectionStore(
       directory,
-    ).publish({'mode': 'local', 'libraryId': libraryId}, connection);
-    // Compatibility entry for already-installed integrations. Immutable chat
-    // associations keep their own original connection; this affects new chats.
-    await connection.saveIn(Directory(directory));
+    ).publishOwner({'mode': 'local', 'libraryId': libraryId});
   }
 }

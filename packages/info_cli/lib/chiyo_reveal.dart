@@ -58,6 +58,7 @@ extension _ChiyoReveal on ChiyoCli {
               ? previous!.payload['version'] as int
               : await _credentialVersion(client, id)
         : int.parse(i.options['version'] as String);
+    final session = await _sessionInfo(client);
     final intent = await _intents.remember('reveal-request', {
       'command': 'request-reveal',
       'protocolVersion': 2,
@@ -65,8 +66,8 @@ extension _ChiyoReveal on ChiyoCli {
       'version': version,
       'purpose': _required(i, 'purpose'),
       'fallbackReason': _required(i, 'reason'),
-      'agentName': _activeContext.agentName,
-      'externalChatId': _activeContext.chatId,
+      'agentName': session.agentName,
+      'externalChatId': session.chatId,
       'submissionVersion': 1,
     }, operationId: i.options['operation'] as String?);
     return _submitReveal(client, intent);

@@ -51,6 +51,21 @@ class CredentialToolLocation {
   };
 }
 
+/// Agent-only command processing shared by local and authenticated remote
+/// transports. Callers must enforce their own origin, identity and body limits.
+/// It receives no OwnerAccess, so cannot approve or manage information.
+typedef AgentUpstreamHandler =
+    Future<Map<String, Object?>> Function(
+      String path,
+      Map<String, dynamic> body,
+    );
+
+typedef AgentModeInfo = ({
+  String mode,
+  String approvalLocation,
+  String? libraryId,
+});
+
 class AgentServer extends AgentProtocol {
   AgentServer._(
     this._server,
@@ -62,22 +77,28 @@ class AgentServer extends AgentProtocol {
     bool batches,
     Future<List<CredentialToolLocation>> Function()? credentialTools,
     this._connectionToken,
-    this._libraryId,
-  ) : super(
-        agent,
-        credentialExecutionHandler: credentialExecutionHandler,
-        enableReusableCredentialUse: reusable,
-        enableFocusedFill: focused,
-        enableInformationFiles: files,
-        enableCredentialBatches: batches,
-        credentialBatchDeviceId:
-            _connectionToken?.split('.').first ?? 'local-device-0000000000',
-        credentialTools: credentialTools,
-      ) {
+    this._libraryId, {
+    this.upstreamHandler,
+    this.modeInfo,
+    this.onSessionClosed,
+  }) : super(
+         agent,
+         credentialExecutionHandler: credentialExecutionHandler,
+         enableReusableCredentialUse: reusable,
+         enableFocusedFill: focused,
+         enableInformationFiles: files,
+         enableCredentialBatches: batches,
+         credentialBatchDeviceId:
+             _connectionToken?.split('.').first ?? 'local-device-0000000000',
+         credentialTools: credentialTools,
+       ) {
     _server.listen(_handle);
   }
   final HttpServer _server;
   final String? _connectionToken, _libraryId;
+  AgentUpstreamHandler? upstreamHandler;
+  AgentModeInfo Function()? modeInfo;
+  void Function(String session)? onSessionClosed;
   int get port => _server.port;
   static Future<AgentServer> start(
     AgentAccess agent, {
@@ -90,6 +111,9 @@ class AgentServer extends AgentProtocol {
     Future<List<CredentialToolLocation>> Function()? credentialTools,
     String? connectionToken,
     String? libraryId,
+    AgentUpstreamHandler? upstreamHandler,
+    AgentModeInfo Function()? modeInfo,
+    void Function(String session)? onSessionClosed,
   }) async {
     if ((connectionToken == null) != (libraryId == null) ||
         connectionToken != null &&
@@ -111,6 +135,9 @@ class AgentServer extends AgentProtocol {
       credentialTools,
       connectionToken,
       libraryId,
+      upstreamHandler: upstreamHandler,
+      modeInfo: modeInfo,
+      onSessionClosed: onSessionClosed,
     );
   }
 
@@ -213,7 +240,7 @@ class AgentServer extends AgentProtocol {
       } else if (body['protocolVersion'] == 2) {
         protocolVersion = 2;
       }
-      result = await _dispatch(request.uri.path, body);
+      result = await _dispatchServer(request.uri.path, body);
     } on InformationFileFailure catch (error) {
       result = error.toJson();
     } on CredentialUseFailure catch (error) {
@@ -234,7 +261,11 @@ class AgentServer extends AgentProtocol {
       // Never echo submitted text, authorization material, or internal errors.
       result = {'status': 'invalid_request'};
     }
-    if (informationFile && result['protocolVersion'] == null) {
+    if (informationFile &&
+        result['protocolVersion'] == null &&
+        !(upstreamHandler != null &&
+            result.length == 1 &&
+            result['status'] == 'service_unavailable')) {
       result = InformationFileFailure(
         result['status'] == 'unauthorized'
             ? 'not_authorized'
@@ -283,6 +314,91 @@ class AgentServer extends AgentProtocol {
       /* A disconnected caller must not terminate the desktop. */
     }
   }
+
+  static const _localOnlyPaths = {
+    '/health',
+    '/credential-use/hosted',
+    '/credential-use/focus-target',
+    '/credential-use/fill',
+    '/credential-use/fill/status',
+  };
+
+  Map<String, Object?> _withModeFields(Map<String, Object?> response) {
+    if (response['status'] != 'ok') return response;
+    final info = modeInfo?.call();
+    final mode = info?.mode ?? (upstreamHandler == null ? 'local' : 'server');
+    final approvalLocation =
+        info?.approvalLocation ??
+        (upstreamHandler == null ? 'local-app' : 'server');
+    final libraryId = info?.libraryId ?? _libraryId;
+    return {
+      ...response,
+      'mode': mode,
+      'approvalLocation': approvalLocation,
+      'libraryId': ?libraryId,
+      'executionDevice': Platform.localHostname,
+    };
+  }
+
+  Future<Map<String, Object?>> _dispatchServer(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final normalized = AgentProtocol._normalizeSessionToken(path, body);
+    final upstream = upstreamHandler;
+    if (upstream == null || _localOnlyPaths.contains(path)) {
+      final result = await _dispatch(path, normalized);
+      if (path == '/session/close' && result['status'] == 'ended') {
+        final session = normalized['sessionSecret'];
+        if (session is String) onSessionClosed?.call(session);
+      }
+      if (path == '/session/start' || path == '/session/check') {
+        return _withModeFields(result);
+      }
+      return result;
+    }
+    if (path == '/capabilities') {
+      final remote = await upstream('/capabilities', normalized);
+      if (remote['status'] != 'ok') return remote;
+      final local = await _dispatch('/capabilities', normalized);
+      final remoteCaps = (remote['capabilities'] as List? ?? const [])
+          .cast<Object?>()
+          .toList();
+      final mergedCaps = <Object?>[
+        ...remoteCaps,
+        for (final cap in (local['capabilities'] as List? ?? const []))
+          if (!remoteCaps.contains(cap)) cap,
+      ];
+      final remoteVersions = (remote['protocolVersions'] as List? ?? const [1])
+          .cast<Object?>()
+          .toList();
+      final mergedVersions = <Object?>[
+        ...remoteVersions,
+        for (final v in (local['protocolVersions'] as List? ?? const []))
+          if (!remoteVersions.contains(v)) v,
+      ];
+      return {
+        ...remote,
+        'protocolVersions': mergedVersions,
+        'capabilities': mergedCaps,
+        if (local.containsKey('credentialTools'))
+          'credentialTools': local['credentialTools'],
+      };
+    }
+    if (!AgentProtocol.handlesPath(path) &&
+        !path.startsWith('/credential-use/device/')) {
+      throw const AccessFailure('unauthorized');
+    }
+    final result = await upstream(path, normalized);
+    if (path == '/session/close' && result['status'] == 'ended') {
+      final session = normalized['sessionSecret'];
+      if (session is String) onSessionClosed?.call(session);
+    }
+    if (path == '/session/start' || path == '/session/check') {
+      return _withModeFields(result);
+    }
+    return result;
+  }
 }
 
 /// Agent-only command processing shared by local and authenticated remote
@@ -325,10 +441,101 @@ class AgentProtocol {
       enableFocusedFill &&
       _agent.focusedFillAvailable;
 
+  static const _staticPaths = {
+    '/health',
+    '/capabilities',
+    '/import-file/submit',
+    '/import-file/status',
+    '/requests/list',
+    '/proposals/list',
+    '/requests/show',
+    '/operations/list',
+    '/operations/show',
+    '/plugins/catalog',
+    '/templates/catalog',
+    '/templates/read',
+    '/information-file/fetch',
+    '/information-file/status',
+    '/information-file/release',
+    '/information-file/watch',
+    '/information-file/discard',
+    '/information-file/download',
+    '/information-file/complete',
+    '/information-file/cleanup',
+    '/credential-reveal/request',
+    '/credential-reveal/read',
+    '/credential-use/focus-target',
+    '/credential-use/fill',
+    '/credential-use/fill/status',
+    '/credential-use/operation',
+    '/credential-use/operation/status',
+    '/credential-use/hosted',
+    '/credential-use/execution/status',
+    '/credential-use/request',
+    '/credential-use/consume',
+    '/credential-use/execution/report',
+    '/credential-use/worker/register',
+    '/credentials/catalog',
+    '/proposals/check',
+    '/delete/submit',
+    '/delete/status',
+    '/update/submit',
+    '/update/revise',
+    '/update/status',
+    '/import/submit',
+    '/import/revise',
+    '/import/status',
+    '/organization/request',
+    '/organization/status',
+    '/organization/tasks',
+    '/organization/metadata',
+    '/organization/submit',
+    '/directories/catalog',
+    '/catalog',
+    '/session',
+    '/session/lifecycle',
+    '/session/start',
+    '/session/check',
+    '/session/close',
+    '/session/end',
+    '/request',
+    '/request/status',
+    '/cancel',
+    '/status',
+    '/claim',
+    '/read',
+  };
+
+  static bool handlesPath(String path) =>
+      _staticPaths.contains(path) ||
+      CredentialProgramProtocol.handles(path) ||
+      CredentialBatchProtocol.handles(path);
+
+  static Map<String, dynamic> _normalizeSessionToken(
+    String path,
+    Map<String, dynamic> body,
+  ) {
+    if (!body.containsKey('sessionToken')) return body;
+    const noTokenPaths = {
+      '/health',
+      '/capabilities',
+      '/session',
+      '/session/lifecycle',
+      '/session/start',
+      '/session/end',
+    };
+    if (noTokenPaths.contains(path) || body.containsKey('sessionSecret')) {
+      throw const AccessFailure('invalid_request');
+    }
+    final normalized = Map<String, dynamic>.of(body);
+    normalized['sessionSecret'] = normalized.remove('sessionToken');
+    return normalized;
+  }
+
   Future<Map<String, Object?>> dispatch(
     String path,
     Map<String, dynamic> body,
-  ) => _dispatch(path, body);
+  ) => _dispatch(path, _normalizeSessionToken(path, body));
 
   Future<Map<String, Object?>> _dispatch(
     String path,
@@ -1112,9 +1319,49 @@ class AgentProtocol {
           if (path == '/session/lifecycle')
             'endCapability': session.endCapability,
         };
+      case '/session/start':
+        if (body.keys.any(
+          (k) => !{
+            'chatLabel',
+            'agentName',
+            'externalChatId',
+            'chatId',
+          }.contains(k),
+        )) {
+          throw const AccessFailure('invalid_request');
+        }
+        final chatLabel = _text(body, 'chatLabel');
+        final agentName = _optionalMetadata(body, 'agentName');
+        final rawExternal = body['externalChatId'];
+        final rawChatId = body['chatId'];
+        if (rawExternal != null && rawExternal is! String ||
+            rawChatId != null && rawChatId is! String ||
+            rawExternal != null &&
+                rawChatId != null &&
+                rawExternal != rawChatId) {
+          throw const AccessFailure('invalid_request');
+        }
+        final opened = _agent.openSessionWithMetadata(
+          chatLabel,
+          agentName: agentName,
+          externalChatId: (rawExternal ?? rawChatId) as String?,
+        );
+        return {
+          'status': 'ok',
+          'sessionToken': opened.session.sessionSecret,
+          'chatId': opened.chatId,
+          'agentName': opened.agentName,
+          'chatLabel': chatLabel,
+        };
       case '/session/check':
-        _agent.validateSession(_text(body, 'sessionSecret'));
-        return {'status': 'ok'};
+        final info = _agent.sessionInfo(_text(body, 'sessionSecret'));
+        return {
+          'status': 'ok',
+          if (info != null && info.chatId.isNotEmpty) 'chatId': info.chatId,
+          if (info != null && info.agentName.isNotEmpty)
+            'agentName': info.agentName,
+          if (info != null) 'chatLabel': info.chatLabel,
+        };
       case '/session/close':
         if (body.length != 1) throw const AccessFailure('invalid_request');
         _agent.endSession(_text(body, 'sessionSecret'));

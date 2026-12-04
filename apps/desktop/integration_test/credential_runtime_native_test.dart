@@ -1,9 +1,9 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:info_desktop/main.dart' as app;
@@ -14,11 +14,7 @@ void main() {
   testWidgets(
     'Windows UI approves one synthetic Token launch through real CLI and gh without authenticating another account',
     (tester) async {
-      const dart = String.fromEnvironment('DART_EXECUTABLE');
-      const cliDirectory = String.fromEnvironment('CLI_DIRECTORY');
       const gh = String.fromEnvironment('GH_EXECUTABLE');
-      const compiledCli = String.fromEnvironment('CLI_EXECUTABLE');
-      expect(dart, isNotEmpty);
       expect(gh, isNotEmpty);
       final fixture = await IsolatedDesktopFixture.start();
       addTearDown(() async {
@@ -48,33 +44,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final cli = await Process.start(
-        compiledCli.isEmpty ? dart : compiledCli,
-        [
-          if (compiledCli.isEmpty) ...['run', 'bin/info.dart'],
-          '--port',
-          '${fixture.port}',
-        ],
-        workingDirectory: cliDirectory,
-      );
-      final lines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = cli.stderr.transform(utf8.decoder).join();
+      final client = AgentClient(fixture.port);
       addTearDown(() async {
-        await cli.stdin.close();
-        await cli.exitCode.timeout(const Duration(seconds: 15));
-        await lines.cancel();
-        await errors;
+        await client.drainCredentialExecutions();
+        client.close();
       });
-      Future<Map<String, dynamic>> command(Map<String, Object?> data) async {
-        cli.stdin.writeln(jsonEncode(data));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 20)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
+      Future<Map<String, dynamic>> command(Map<String, Object?> data) =>
+          client.execute(Map<String, dynamic>.from(data));
 
       await command({'command': 'session', 'chatLabel': '核对合成账号来源'});
       final item = service.owner.information.single;
@@ -200,8 +176,8 @@ void main() {
         }))['status'],
         'ok',
       );
-      await cli.stdin.close();
-      expect(await cli.exitCode, 0);
+      await client.drainCredentialExecutions();
+      client.close();
       await tester.pumpWidget(const SizedBox());
       await fixture.bootstrap.runtime!.stop();
       final reopened = await EncryptedInformationRepository.open(

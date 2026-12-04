@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
 import 'support/device_credential_fixture.dart';
@@ -20,21 +19,20 @@ void main() {
           [const FieldInput('Host', '', 'PRIVATE-HOST-CONTENT')],
         ),
       );
-      final opened = await f.agents.first.call('/session/lifecycle', {
+      final endpointDir = Directory('${f.root.path}/endpoint');
+      await f.publishEndpoint(endpointDir, index: 0);
+      final opened = await f.agents.first.call('/session/start', {
+        'agentName': 'Trial Agent',
         'chatLabel': 'Synthetic CLI recovery',
+        'externalChatId': 'synthetic-cli-chat',
       });
-      final contextFile = File('${f.root.path}/private-chat/context.json');
-      final context = ChiyoContext(
-        chatId: 'synthetic-cli-chat',
-        agentName: 'Trial Agent',
-        secret: opened['sessionSecret'] as String,
-        port: f.profiles.first.address.port,
-        connection: f.profiles.first,
-        endCapability: opened['endCapability'] as String,
-      );
-      await context.saveNew(contextFile);
+      final sessionToken = opened['sessionToken'] as String;
       Future<ChiyoRunResult> call(List<String> args) => ChiyoCli(
-        environment: {'CHIYO_CONTEXT': contextFile.path},
+        environment: {
+          'CHIYO_SESSION_TOKEN': sessionToken,
+          'CHIYO_CONNECTION_DIRECTORY': endpointDir.path,
+          'CHIYO_STATE_DIR': '${f.root.path}/state',
+        },
       ).run([...args, '--json']);
       final command = [
         'access',
@@ -74,7 +72,7 @@ void main() {
         original.requestExpiresAt,
       );
       expect(recovery.render(), isNot(contains('PRIVATE-HOST-CONTENT')));
-      expect(recovery.render(), isNot(contains(context.secret)));
+      expect(recovery.render(), isNot(contains(sessionToken)));
       final changed = await call([
         ...command,
         '--purpose',

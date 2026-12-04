@@ -12,7 +12,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:info_core/info_core.dart' as core;
 import 'package:info_cli/agent_client.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_desktop/mac_inline_password.dart';
 import 'package:info_desktop/workspace/proposals_page.dart';
 import 'package:info_desktop/credential_files.dart';
@@ -25,11 +24,11 @@ import 'package:info_desktop/workspace/workspace_app.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
 import 'package:info_storage/info_storage.dart';
+import '../../server/test/support/owner_agent_proxy.dart';
 import '../../server/test/support/tls_fixture.dart';
 
 class _RealHttp extends HttpOverrides {}
@@ -110,7 +109,6 @@ void main() {
         runtime = await core.OnlineInformationRuntime.open(repository: repo);
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: 'online-credential-ui-synthetic',
@@ -343,21 +341,11 @@ void main() {
         // A real restricted CLI submits production templates. The normal App
         // supplies only the native password-input callback with synthetic text.
         phase = 'submit linked AI credentials';
-        final device = await resolve(
-          () => independent.request('POST', '/v1/owner/devices', {
-            'operationId': 'proposal-device',
-            'name': 'Synthetic UI CLI',
-          }),
+        final proxy = await resolve(
+          () => OwnerAgentProxy.start(() => independent),
         );
-        final connection = await resolve(profiles.read);
-        final cli = AgentClient.remote(
-          AgentConnectionProfile(
-            address: independent.address,
-            deviceToken: device['deviceToken'] as String,
-            serverId: independent.serverId,
-            certificate: connection!.certificate,
-          ),
-        );
+        addTearDown(proxy.close);
+        final cli = AgentClient.remote(proxy.profile);
         addTearDown(cli.close);
         await resolve(
           () => cli.openLifecycleSession('Synthetic inline passwords'),

@@ -45,10 +45,14 @@ function Invoke-Stage {
 Save-State
 try {
     Invoke-Stage 'four-package-and-windows-release' 'pwsh' @('-NoProfile','-File',(Join-Path $root 'scripts/check.ps1'),'-FlutterBin',$FlutterBin,'-WindowsRelease') $root
-    Invoke-Stage 'codex-bundle' $dart @('run','tool/prepare_codex.dart',(Join-Path $root 'build/codex-ci')) $cli
-    $env:INFO_TEST_BUNDLE = Join-Path $root 'build/codex-ci'
-    Invoke-Stage 'aot-codex-subprocesses' $dart @('test','test/codex_process_test.dart') $cli
-    Invoke-Stage 'compile-info-cli' $dart @('compile','exe','bin/info.dart','-o',(Join-Path $destination 'info.exe')) $cli
+    $ciCliDir = Join-Path $root 'build/chiyo-ci'
+    New-Item -ItemType Directory -Force -Path $ciCliDir | Out-Null
+    Invoke-Stage 'compile-chiyo-cli' $dart @('compile','exe','bin/chiyo.dart','-o',(Join-Path $ciCliDir 'chiyo.exe')) $cli
+    Invoke-Stage 'compile-worker' $dart @('compile','exe','bin/runtime_worker.dart','-o',(Join-Path $ciCliDir 'info-runtime-worker.exe')) $cli
+    $env:CHIYO_TEST_EXECUTABLE = Join-Path $ciCliDir 'chiyo.exe'
+    Invoke-Stage 'aot-chiyo-cli' $dart @('test','test/chiyo_cli_test.dart') $cli
+    Copy-Item -LiteralPath (Join-Path $ciCliDir 'chiyo.exe') -Destination (Join-Path $destination 'chiyo.exe')
+    Copy-Item -LiteralPath (Join-Path $ciCliDir 'info-runtime-worker.exe') -Destination (Join-Path $destination 'info-runtime-worker.exe')
     foreach ($entry in @(
         @('desktop-cli','desktop_cli_test.dart'),
         @('library','library_native_test.dart'),
@@ -58,7 +62,7 @@ try {
         Invoke-Stage "native-$($entry[0])" $flutter $arguments $desktop
     }
     $files = Join-Path $destination 'files-ui'
-    $arguments = @('test','--no-pub','integration_test/ordinary_files_native_test.dart','-d','windows',"--dart-define=CLI_EXECUTABLE=$(Join-Path $destination 'info.exe')","--dart-define=NATIVE_FILES_QA_DIRECTORY=$files",'--dart-define=NATIVE_FILES_SYNTHETIC_PICKER=true','--dart-define=NATIVE_FILES_BROWSER_CONSUMER=false')
+    $arguments = @('test','--no-pub','integration_test/ordinary_files_native_test.dart','-d','windows',"--dart-define=CLI_EXECUTABLE=$(Join-Path $destination 'chiyo.exe')","--dart-define=NATIVE_FILES_QA_DIRECTORY=$files",'--dart-define=NATIVE_FILES_SYNTHETIC_PICKER=true','--dart-define=NATIVE_FILES_BROWSER_CONSUMER=false')
     Invoke-Stage 'native-ordinary-files' $flutter $arguments $desktop
     $fileResult = Get-Content -LiteralPath (Join-Path $files 'result.json') -Raw | ConvertFrom-Json
     if (-not $fileResult.completed -or -not $fileResult.syntheticPicker -or $fileResult.browserConsumer) { throw 'Unexpected file-flow fixture evidence.' }

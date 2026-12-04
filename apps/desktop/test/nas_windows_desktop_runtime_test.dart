@@ -6,13 +6,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:info_cli/agent_client.dart';
-import 'package:info_cli/codex_end_index.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_desktop/desktop_runtime.dart';
 import 'package:info_desktop/online_desktop_runtime.dart';
 import 'package:info_desktop/workspace/remote_workspace_source.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
-import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/owner_client.dart';
 import 'support/desktop_platform_fixture.dart';
@@ -101,13 +100,16 @@ void main() {
         final profile = (await PrivateConnectionProfileStore(
           profileDirectory,
         ).read())!;
-        final device = await AgentConnectionProfile.read(
-          File('$profileDirectory/agent-connection.json'),
+        final device = (await AppEndpointStore(
+          profileDirectory,
+        ).read())!.toLocalProfile();
+        final agent = AgentClient.remote(
+          device,
+          externalChatId:
+              'windows-w115-${root.uri.pathSegments.where((p) => p.isNotEmpty).last}',
         );
-        final agent = AgentClient.remote(device);
         RemoteWorkspaceSource? source;
         OnlineDesktopRuntime? runtime;
-        CodexEndIndex? endIndex;
         final chat =
             'windows-w115-${root.uri.pathSegments.where((p) => p.isNotEmpty).last}';
         var endConfirmed = false, resourceCloses = 0, resumes = 0;
@@ -173,15 +175,12 @@ void main() {
           expect(native.ids.isEmpty, true);
           expect(native.permissionRequests, 0);
           expect(
-            (await agent.openLifecycleSession('Windows #115 独立桌面验证'))['status'],
+            (await agent.execute({
+              'command': 'session',
+              'chatLabel': 'Windows #115 独立桌面验证',
+              'externalChatId': chat,
+            }))['status'],
             'ok',
-          );
-          endIndex = CodexEndIndex(root);
-          await endIndex.register(
-            chat,
-            device.address.port,
-            agent.endCapability!,
-            connection: device,
           );
           Future<String> request(String suffix) async {
             final result = await agent.execute({
@@ -299,7 +298,7 @@ void main() {
             beforeInformation.length,
           );
           expect(
-            await endIndex.end(chat, timeout: const Duration(seconds: 20)),
+            (await agent.execute({'command': 'session-close'}))['status'],
             'ended',
           );
           endConfirmed = true;
@@ -318,8 +317,8 @@ void main() {
           );
         } finally {
           observation.offline = false;
-          if (!endConfirmed && endIndex != null) {
-            await endIndex.end(chat, timeout: const Duration(seconds: 20));
+          if (!endConfirmed) {
+            await agent.execute({'command': 'session-close'});
           }
           runtime?.dispose();
           await source?.dispose();

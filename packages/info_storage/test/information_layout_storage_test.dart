@@ -61,6 +61,7 @@ void main() {
     repo = await EncryptedInformationRepository.open(
       '${root.path}/source',
       keys,
+      clock: () => now,
     );
     service = InformationService(repository: repo, clock: () => now);
   }
@@ -80,6 +81,7 @@ void main() {
     repo = await EncryptedInformationRepository.open(
       '${root.path}/source',
       keys,
+      clock: () => now,
     );
     service = InformationService(repository: repo, clock: () => now);
   });
@@ -187,6 +189,7 @@ void main() {
       final target = await EncryptedInformationRepository.open(
         '${root.path}/target',
         TestKeyStore(),
+        clock: () => now,
       );
       try {
         await target.backups.restoreFrom(file, recovery);
@@ -196,7 +199,10 @@ void main() {
           original.layout!.toJson(),
         );
         expect(await target.informationRecordReceipt('create'), isNull);
-        final targetService = InformationService(repository: target);
+        final targetService = InformationService(
+          repository: target,
+          clock: () => now,
+        );
         try {
           expect(targetService.owner.requests, isEmpty);
         } finally {
@@ -223,10 +229,14 @@ void main() {
       final target = await EncryptedInformationRepository.open(
         '${root.path}/target',
         TestKeyStore(),
+        clock: () => now,
       );
       try {
         await target.backups.restoreFrom(file, recovery);
-        final targetService = InformationService(repository: target);
+        final targetService = InformationService(
+          repository: target,
+          clock: () => now,
+        );
         try {
           final restored = await targetService.owner.restoreRecycled(entry.id);
           expect(restored.layout!.snapshot, original.layout!.snapshot);
@@ -314,6 +324,7 @@ void main() {
         repo = await EncryptedInformationRepository.open(
           '${root.path}/source',
           keys,
+          clock: () => now,
         );
         service = InformationService(repository: repo, clock: () => now);
         expect(repo.items.single.id, item.id);

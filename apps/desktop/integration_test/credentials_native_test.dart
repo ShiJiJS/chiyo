@@ -1,9 +1,9 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:info_desktop/main.dart' as app;
@@ -150,42 +150,15 @@ void main() {
       await tap(find.byKey(const ValueKey('credential-metadata')));
       await tap(find.byKey(const ValueKey('credential-discoverable')));
       await tap(find.byKey(const ValueKey('save-credential-management')));
-      const dart = String.fromEnvironment(
-        'DART_EXECUTABLE',
-        defaultValue: 'dart',
-      );
-      const cliDirectory = String.fromEnvironment(
-        'CLI_DIRECTORY',
-        defaultValue: '../../packages/info_cli',
-      );
-      final cli = await Process.start(dart, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${fixture.port}',
-      ], workingDirectory: cliDirectory);
-      final lines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = cli.stderr.transform(utf8.decoder).join();
-      addTearDown(() async {
-        await cli.stdin.close();
-        cli.kill();
-        await lines.cancel();
-      });
-      cli.stdin.writeln('{"command":"credential-catalog"}');
-      expect(
-        await lines.moveNext().timeout(const Duration(seconds: 20)),
-        isTrue,
-      );
-      final catalog = jsonDecode(lines.current) as Map<String, dynamic>;
+      final client = AgentClient(fixture.port);
+      addTearDown(client.close);
+      final catalog = await client.execute({'command': 'credential-catalog'});
       expect((catalog['credentials'] as List).length, 2);
-      expect(lines.current, isNot(contains('FICTIONAL-')));
-      expect(lines.current, isNot(contains('synthetic-private.key')));
-      expect(lines.current, isNot(contains(fixture.root.path)));
-      await cli.stdin.close();
-      expect(await cli.exitCode, 0);
-      expect(await errors, isEmpty);
+      final encoded = jsonEncode(catalog);
+      expect(encoded, isNot(contains('FICTIONAL-')));
+      expect(encoded, isNot(contains('synthetic-private.key')));
+      expect(encoded, isNot(contains(fixture.root.path)));
+      client.close();
       await tap(find.byKey(ValueKey('credential-row-${token.id}')));
       token = owner.credential(token.id);
       final generation = token.useGeneration;

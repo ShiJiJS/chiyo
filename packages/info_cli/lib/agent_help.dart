@@ -2,12 +2,12 @@
 Map<String, dynamic> agentCommandHelp() => {
   'status': 'ok',
   'connection':
-      'App 在设置中保存连接后自动准备设备配置；CLI 默认发现当前目标。--connection 可指定独立设备配置，CHIYO_CONNECTION_DIRECTORY 可指定隔离连接目录。管理 Token 留在 App；连接不代表批准资料。',
+      '知予桌面 App 为本机唯一枢纽；本地模式与服务器同步模式均由 App 提供本机回环入口，管理 Token 留在 App；连接不代表批准资料。',
   'submissionCapability': 'submission-metadata.v1',
   'submissionFields': {
-    'agentName': '当前 Agent 名称，最多200字。Codex 同包入口自动填写，也可明确提供。',
+    'agentName': '当前 Agent 名称，最多200字。',
     'externalChatId':
-        '当前聊天标识，最多200字。通用 CLI 在 session 或每次申请提供；Codex 同包入口使用当前聊天标识。此值不能作为授权证明。',
+        '当前聊天标识，最多200字。由 chiyo chat start 绑定或自动生成，此值不能作为授权证明。',
     'purpose': '本次用途，最多2000字。',
     'title': '新增、修改、删除和整理提案的一句主题，最多200字、不含换行。例：补齐 NAS 应用清单。',
   },

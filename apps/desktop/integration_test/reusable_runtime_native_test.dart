@@ -6,7 +6,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:info_cli/agent_client.dart';
-import 'package:info_cli/codex_association.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_desktop/main.dart';
 import 'support/isolated_desktop.dart';
@@ -16,13 +15,12 @@ void main() {
   testWidgets(
     'native v2 approval runs two independent SSH operations across compiled adapters and preserves independent field access after revocation',
     (tester) async {
-      const adapter = String.fromEnvironment('CODEX_EXECUTABLE'),
-          worker = String.fromEnvironment('WORKER_EXECUTABLE'),
+      const worker = String.fromEnvironment('WORKER_EXECUTABLE'),
           ssh = String.fromEnvironment('SSH_EXECUTABLE'),
           keys = String.fromEnvironment('SSH_FIXTURE'),
           port = String.fromEnvironment('SSH_FIXTURE_PORT'),
           evidence = String.fromEnvironment('EVIDENCE_DIRECTORY');
-      for (final value in [adapter, worker, ssh, keys, port, evidence]) {
+      for (final value in [worker, ssh, keys, port, evidence]) {
         expect(value, isNotEmpty);
       }
       final fixture = await IsolatedDesktopFixture.start(
@@ -50,26 +48,19 @@ void main() {
       });
       final initial = AgentClient(fixture.port);
       await initial.execute({'command': 'session', 'chatLabel': '核对北辰测试服务器'});
-      final reference = await CodexAssociation(
-        'reuse-native-chat',
-        fixture.port,
-        initial.sessionSecret!,
-      ).save(Directory('${fixture.root.path}/associations'));
+      final sessionSecret = initial.sessionSecret!;
       initial.close();
       Future<Map<String, dynamic>> command(Map<String, Object?> input) async {
-        final process = await Process.start(
-          adapter,
-          [],
-          environment: {'CODEX_THREAD_ID': 'reuse-native-chat'},
-          workingDirectory: fixture.root.path,
+        final client = AgentClient(
+          fixture.port,
+          sessionSecret: sessionSecret,
+          hostedCredentialExecutions: true,
         );
-        final output = process.stdout.transform(utf8.decoder).join(),
-            error = process.stderr.transform(utf8.decoder).join();
-        process.stdin.writeln(jsonEncode({'association': reference, ...input}));
-        await process.stdin.close();
-        expect(await process.exitCode.timeout(const Duration(seconds: 15)), 0);
-        expect(await error, isEmpty);
-        return jsonDecode(await output) as Map<String, dynamic>;
+        try {
+          return await client.execute(Map<String, dynamic>.from(input));
+        } finally {
+          client.close();
+        }
       }
 
       Future<void> capture(String name) async {

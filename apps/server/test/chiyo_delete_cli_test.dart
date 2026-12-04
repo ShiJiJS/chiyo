@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_workspace/proposal_transport.dart';
 import 'package:info_workspace/workspace_source.dart';
@@ -22,18 +21,14 @@ void main() {
           const FieldInput('Keep', '', 'PRIVATE-RETAIN-SYNTHETIC'),
         ]),
       );
-      final opened = await f.agents.first.call('/session/lifecycle', {
+      final endpointDir = Directory('${f.root.path}/endpoint');
+      await f.publishEndpoint(endpointDir, index: 0);
+      final opened = await f.agents.first.call('/session/start', {
+        'agentName': 'Trial Agent',
         'chatLabel': 'Synthetic deletion trial',
+        'externalChatId': 'delete-recovery-trial',
       });
-      final session = opened['sessionSecret'] as String;
-      final context = File('${f.root.path}/delete-chat/context.json');
-      await ChiyoContext(
-        chatId: 'delete-recovery-trial',
-        agentName: 'Trial Agent',
-        secret: session,
-        port: f.profiles.first.address.port,
-        connection: f.profiles.first,
-      ).saveNew(context);
+      final session = opened['sessionToken'] as String;
       final business = File('${f.root.path}/delete.json');
       final input = {
         'title': 'Delete synthetic field',
@@ -44,7 +39,11 @@ void main() {
       };
       await business.writeAsString(jsonEncode(input));
       Future<ChiyoRunResult> call(List<String> args) => ChiyoCli(
-        environment: {'CHIYO_CONTEXT': context.path},
+        environment: {
+          'CHIYO_SESSION_TOKEN': session,
+          'CHIYO_CONNECTION_DIRECTORY': endpointDir.path,
+          'CHIYO_STATE_DIR': '${f.root.path}/state',
+        },
       ).run([...args, '--json']);
       final check = await call([
         'proposals',
@@ -83,7 +82,7 @@ void main() {
       expect(f.repo.deleteProposals, hasLength(1));
       expect(
         (await f.agents.last.call('/delete/status', {
-          'sessionSecret': session,
+          'sessionSecret': 'tampered-session',
           'operationId': 'delete-once',
         }))['status'],
         'unauthorized',

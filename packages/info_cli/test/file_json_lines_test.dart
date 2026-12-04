@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:info_cli/agent_client.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -31,21 +32,12 @@ void main() {
         isTrue,
       );
       final ready = jsonDecode(ownerLines.current) as Map<String, dynamic>;
-      final cli = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${ready['port']}',
-      ], workingDirectory: Directory.current.path);
-      final cliLines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      final client = AgentClient(
+        ready['port'] as int,
+        externalChatId: 'synthetic-file-cli',
       );
-      final cliErrors = cli.stderr.drain<void>();
       addTearDown(() async {
-        await cli.stdin.close();
-        await cliLines.cancel();
-        await cli.exitCode.timeout(const Duration(seconds: 10));
-        await cliErrors;
+        client.close();
         await owner.stdin.close();
         await ownerLines.cancel();
         await owner.exitCode.timeout(const Duration(seconds: 10));
@@ -58,15 +50,8 @@ void main() {
           await root.delete();
         }
       });
-      Future<Map<String, dynamic>> command(Map<String, Object?> input) async {
-        cli.stdin.writeln(jsonEncode(input));
-        await cli.stdin.flush();
-        expect(
-          await cliLines.moveNext().timeout(const Duration(seconds: 10)),
-          isTrue,
-        );
-        return jsonDecode(cliLines.current) as Map<String, dynamic>;
-      }
+      Future<Map<String, dynamic>> command(Map<String, Object?> input) =>
+          client.execute(Map<String, dynamic>.from(input));
 
       await command({
         'command': 'session',

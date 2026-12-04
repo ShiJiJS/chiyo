@@ -13,7 +13,7 @@ import 'package:info_desktop/storage_desktop_launcher.dart';
 import 'package:info_desktop/desktop_bootstrap.dart';
 import 'package:info_desktop/desktop_runtime.dart' show DesktopEvent;
 import 'package:info_desktop/workspace/workspace_app.dart';
-import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 import 'package:info_remote/connection_profile.dart';
 
@@ -94,9 +94,9 @@ void main() {
         await ui.resolve(boot!.start);
         expect(boot!.state, DesktopStartupState.ready);
         final profile = await ui.resolve(() async {
-          final file = await AutomaticConnectionStore(root.path).agentFile();
-          expect(file, isNotNull);
-          return AgentConnectionProfile.read(file!);
+          final endpoint = await AppEndpointStore(root.path).read();
+          expect(endpoint, isNotNull);
+          return endpoint!.toLocalProfile();
         });
         expect(profile.isLocal, true);
         await ui.until(
@@ -146,17 +146,17 @@ void main() {
         final native = _Native();
         final platform = NativeDesktopFixture();
         try {
-          await ui.resolve(
-            () => AutomaticConnectionStore(directory.path).publish(
+          await ui.resolve(() async {
+            await AutomaticConnectionStore(directory.path).publishOwner(
               ConnectionProfile(
                 address: fixture.owner.address.toString(),
                 token: fixture.token,
                 serverId: fixture.owner.serverId,
                 certificate: fixture.certificate,
               ).toJson(),
-              fixture.profiles.first,
-            ),
-          );
+            );
+            await fixture.publishEndpoint(directory, index: 0);
+          });
           await ui.resolve(
             () => privateDeviceDirectory(
               Directory('${directory.path}/focused-fill-host'),
@@ -185,9 +185,12 @@ void main() {
           await ui.until(
             () => find.byType(WorkspaceApp).evaluate().length == 1,
           );
+          final endpoint = (await ui.resolve(
+            () => AppEndpointStore(directory.path).read(),
+          ))!;
           final capability = await ui.resolve(
             () => DeviceCredentialBatchClient(
-              fixture.profiles.first,
+              endpoint.toLocalProfile(),
               directory: directory,
             ).execute(null, {'command': 'capabilities'}),
           );

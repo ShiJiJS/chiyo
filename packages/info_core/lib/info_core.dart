@@ -338,6 +338,7 @@ class InformationService {
   late final owner = OwnerAccess._(this);
   final _grants = <String, _Request>{};
   final _sessions = <String, String>{};
+  final _sessionMetadata = <String, ({String chatId, String agentName})>{};
   final _endedSessions = <String>{};
   final _endCapabilities = <String, String>{};
   final _sessionBindings = <String, String>{};
@@ -391,6 +392,7 @@ class InformationService {
       _recordRequest(request, applicationClosed: true);
     }
     _sessions.clear();
+    _sessionMetadata.clear();
     _endCapabilities.clear();
     _endedSessions.clear();
     _sessionBindings.clear();
@@ -505,19 +507,61 @@ class AgentAccess {
 
   /// Both independent capabilities are issued only for a new unapproved session.
   /// Adapters must keep the end capability out of ordinary command output.
-  OpenedSession openSessionWithEndCapability(String chatLabel) {
+  OpenedSession openSessionWithEndCapability(String chatLabel) =>
+      openSessionWithMetadata(chatLabel).session;
+
+  ({OpenedSession session, String chatId, String agentName})
+  openSessionWithMetadata(
+    String chatLabel, {
+    String agentName = '',
+    String? externalChatId,
+  }) {
     if (_service._closed || _service._backupBusy) {
       throw const AccessFailure('service_unavailable');
     }
     if (chatLabel.trim().isEmpty || chatLabel.length > 200) {
       throw const AccessFailure('invalid_request');
     }
+    final cleanAgent = agentName.trim();
+    if (cleanAgent.length > 200 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(cleanAgent)) {
+      throw const AccessFailure('invalid_request');
+    }
+    final resolvedChatId =
+        externalChatId == null || externalChatId.trim().isEmpty
+        ? generateChatId()
+        : externalChatId.trim();
+    if (!validChatId(resolvedChatId)) {
+      throw const AccessFailure('invalid_request');
+    }
     final secret = _service._secret();
     _service._sessions[secret] = chatLabel;
+    _service._sessionMetadata[secret] = (
+      chatId: resolvedChatId,
+      agentName: cleanAgent,
+    );
     _service._sessionBindings[secret] = _service._secret();
     final endCapability = _service._secret();
     _service._endCapabilities[endCapability] = secret;
-    return OpenedSession(secret, endCapability);
+    return (
+      session: OpenedSession(secret, endCapability),
+      chatId: resolvedChatId,
+      agentName: cleanAgent,
+    );
+  }
+
+  ({String chatId, String agentName, String chatLabel})? sessionInfo(
+    String session,
+  ) {
+    _service._requireSession(session);
+    final label = _service._sessions[session];
+    if (label == null) return null;
+    final meta = _service._sessionMetadata[session];
+    return (
+      chatId: meta?.chatId ?? '',
+      agentName: meta?.agentName ?? '',
+      chatLabel: label,
+    );
   }
 
   void validateSession(String session) => _service._requireSession(session);

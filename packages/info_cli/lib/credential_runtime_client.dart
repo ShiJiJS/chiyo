@@ -315,7 +315,7 @@ extension _CredentialRuntimeClient on AgentClient {
       if (_session == null) {
         throw const CredentialUseFailure('session_required');
       }
-      if (_remote != null && input['protocolVersion'] == 1) {
+      if (input['protocolVersion'] == 1 && await _usesDeviceProtocol()) {
         throw const CredentialUseFailure('unsupported_protocol');
       }
       final launchInput = input['launch'];
@@ -341,9 +341,10 @@ extension _CredentialRuntimeClient on AgentClient {
           focusedStatus: command == 'fill-status',
         );
       }
+      final isDevice = await _usesDeviceProtocol();
       if (command == 'focus-target') {
         FocusedFillTargetQuery.fromJson(input);
-        if (_remote != null) {
+        if (isDevice) {
           return await _focusedFillHost.execute(_session, input);
         }
         final result = await _call('/credential-use/focus-target', {
@@ -359,13 +360,13 @@ extension _CredentialRuntimeClient on AgentClient {
       if (command == 'request-use') {
         if (filling) {
           FocusedFillInput.fromJson(input);
-          if (_remote != null) {
+          if (isDevice) {
             return await _focusedFillHost.execute(_session, input);
           }
         } else {
           CredentialUseInput.fromJson(input);
         }
-        final prepared = _remote != null && !filling
+        final prepared = isDevice && !filling
             ? await DeviceCredentialLaunch.prepare(
                 CredentialUseInput.fromJson(input).launch,
               )
@@ -383,11 +384,11 @@ extension _CredentialRuntimeClient on AgentClient {
       }
       if (command == 'fill-use' || command == 'fill-status') {
         FocusedFillOperationInput.fromJson(input);
-        if (_remote != null && command == 'fill-use') {
+        if (isDevice && command == 'fill-use') {
           return await _focusedFillHost.execute(_session, input);
         }
         final result = await _call(
-          _remote != null
+          isDevice
               ? '/credential-use/device/fill/status'
               : command == 'fill-use'
               ? '/credential-use/fill'
@@ -428,12 +429,12 @@ extension _CredentialRuntimeClient on AgentClient {
         throw const CredentialUseFailure('invalid_reference');
       }
       if (hostedCredentialExecutions) {
-        if (_remote != null && deviceFileStateDirectory == null) {
+        if (isDevice && deviceFileStateDirectory == null) {
           throw const CredentialUseFailure('service_unavailable');
         }
-        final result = _remote != null
+        final result = isDevice
             ? await DeviceCredentialHost(
-                _remote.profile,
+                _activeProfile!,
                 deviceFileStateDirectory!,
                 workerExecutable: _runtimeWorkerExecutable,
               ).execute(_session!, input)
@@ -463,9 +464,9 @@ extension _CredentialRuntimeClient on AgentClient {
           );
         case 'execution-status':
           final status = await _call(
-            _remote == null
-                ? '/credential-use/execution/status'
-                : '/credential-use/device/execution/status',
+            isDevice
+                ? '/credential-use/device/execution/status'
+                : '/credential-use/execution/status',
             {'sessionSecret': _session, 'executionId': identity},
           );
           if (status['status'] == 'ok') {
@@ -481,9 +482,9 @@ extension _CredentialRuntimeClient on AgentClient {
           }
           // Authorization is checked even for a local memory buffer.
           final status = await _call(
-            _remote == null
-                ? '/credential-use/execution/status'
-                : '/credential-use/device/execution/status',
+            isDevice
+                ? '/credential-use/device/execution/status'
+                : '/credential-use/execution/status',
             {'sessionSecret': _session, 'executionId': identity},
           );
           if (status['status'] != 'ok') return status;
@@ -496,7 +497,7 @@ extension _CredentialRuntimeClient on AgentClient {
             'protocolVersion': status['protocolVersion'] ?? 1,
           };
         case 'cleanup-use':
-          if (_remote != null) {
+          if (isDevice) {
             await _deviceCredentialJournal?.maintain();
             return await _call('/credential-use/device/execution/status', {
               'sessionSecret': _session,
@@ -534,26 +535,29 @@ extension _CredentialRuntimeClient on AgentClient {
     if (result['status'] != 'ok' ||
         result['protocolVersions'] is! List ||
         !(result['protocolVersions'] as List).contains(2) ||
-        result['capabilities'] is! List ||
-        !(result['capabilities'] as List).contains(
-          _remote == null
-              ? 'credential-use-reuse.v1'
-              : 'credential-device-execution.v1',
+        result['capabilities'] is! List) {
+      throw const CredentialUseFailure('unsupported_capability');
+    }
+    final isDevice = _updateDeviceProtocol(result);
+    if (!(result['capabilities'] as List).contains(
+          isDevice
+              ? 'credential-device-execution.v1'
+              : 'credential-use-reuse.v1',
         ) ||
         focusedFill &&
             !(result['capabilities'] as List).contains(
-              _remote == null
-                  ? 'credential-focused-fill.v1'
-                  : 'credential-device-focused-fill.v1',
+              isDevice
+                  ? 'credential-device-focused-fill.v1'
+                  : 'credential-focused-fill.v1',
             ) ||
         focusedTarget &&
-            _remote == null &&
+            !isDevice &&
             !(result['capabilities'] as List).contains(
               'credential-focused-target.v1',
             )) {
       throw const CredentialUseFailure('unsupported_capability');
     }
-    if (_remote != null && focusedFill && !focusedStatus) {
+    if (isDevice && focusedFill && !focusedStatus) {
       final local = await _focusedFillHost.execute(null, {
         'command': 'capabilities',
       });
@@ -575,10 +579,11 @@ extension _CredentialRuntimeClient on AgentClient {
   Future<Map<String, dynamic>> _lookupCredentialOperation(
     CredentialOperationInput input,
   ) async {
+    final isDevice = await _usesDeviceProtocol();
     final result = await _call(
-      _remote == null
-          ? '/credential-use/operation/status'
-          : '/credential-use/device/operation/status',
+      isDevice
+          ? '/credential-use/device/operation/status'
+          : '/credential-use/operation/status',
       {'sessionSecret': _session, ...input.toJson()},
     );
     return result.containsKey('protocolVersion')
@@ -593,7 +598,8 @@ extension _CredentialRuntimeClient on AgentClient {
   Future<CredentialOperationClaim> _claimCredentialOperation(
     CredentialOperationInput input,
   ) async {
-    if (_remote != null) {
+    final isDevice = await _usesDeviceProtocol();
+    if (isDevice) {
       if (_deviceCredentialJournal == null) {
         throw const CredentialUseFailure('service_unavailable');
       }
@@ -716,7 +722,7 @@ extension _CredentialRuntimeClient on AgentClient {
   Future<CredentialExecutionMaterial> _consumeCredentialMaterial(
     String id,
   ) async {
-    if (_remote != null) {
+    if (await _usesDeviceProtocol()) {
       throw const CredentialUseFailure('unsupported_capability');
     }
     var mayBeConsumed = false;
@@ -804,10 +810,11 @@ extension _CredentialRuntimeClient on AgentClient {
   Future<void> _reportCredentialExecution(
     CredentialExecutionReport report,
   ) async {
+    final isDevice = await _usesDeviceProtocol();
     final result = await _call(
-      _remote == null
-          ? '/credential-use/execution/report'
-          : '/credential-use/device/execution/report',
+      isDevice
+          ? '/credential-use/device/execution/report'
+          : '/credential-use/execution/report',
       report.toPrivateJson(),
     );
     if (result['status'] != 'ok') {
@@ -1109,6 +1116,7 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
     var registeredFiles = false;
     var preparing = true;
     _UncertainCredentialLaunch? uncertainLaunch;
+    final isDevice = await client._usesDeviceProtocol();
     Future<void> report(String state, {String? code, int? exit}) async {
       await journal?.writeAsString(
         jsonEncode({
@@ -1144,7 +1152,7 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
     }
 
     try {
-      if (client._remote != null) {
+      if (isDevice) {
         final store = client._deviceCredentialJournal;
         if (store == null) {
           throw const CredentialUseFailure('material_prepare_failed');
@@ -1176,7 +1184,7 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
         throw const CredentialUseFailure('material_prepare_failed');
       }
       if (plan.requiresMaterialFiles) {
-        if (client._remote != null && materialLease == null) {
+        if (isDevice && materialLease == null) {
           materialLease = ManagedCredentialFiles.create();
           await deviceJournal!.rememberLease(materialLease);
         }
@@ -1228,9 +1236,9 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
         );
         await deviceJournal?.rememberLease(materialLease);
         final registration = await client._call(
-          client._remote == null
-              ? '/credential-use/materials/register'
-              : '/credential-use/device/materials/register',
+          isDevice
+              ? '/credential-use/device/materials/register'
+              : '/credential-use/materials/register',
           {
             'executionId': m.executionId,
             'executionCapability': m.executionCapability,
@@ -1364,9 +1372,9 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
                     identity.value,
                   );
                   final result = await client._call(
-                    client._remote == null
-                        ? '/credential-use/worker/register'
-                        : '/credential-use/device/worker/register',
+                    isDevice
+                        ? '/credential-use/device/worker/register'
+                        : '/credential-use/worker/register',
                     {
                       'executionId': m.executionId,
                       'executionCapability': m.executionCapability,
@@ -1481,7 +1489,7 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
       final treeEnded =
           (uncertainLaunch == null || uncertainLaunch.treeEnded) &&
           (process is! _RuntimeWorkerProcess || process.treeEnded);
-      if (client._remote != null) {
+      if (isDevice) {
         try {
           await deviceJournal?.finish(treeEnded: treeEnded);
         } on Object {

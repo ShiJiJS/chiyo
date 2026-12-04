@@ -72,7 +72,7 @@ def inventory(root):
 def verify_documentation(root):
     """Shipped instructions must link to the shipped directory tree."""
     checked = []
-    for name in ["README.md", "CODEX-INTEGRATION.md"]:
+    for name in ["README.md"]:
         content = (root / name).read_text()
         if re.search(r"@[A-Z_]+@", content):
             raise RuntimeError(f"Unrendered documentation metadata: {name}")
@@ -190,9 +190,7 @@ def main():
         cli.mkdir()
         for entry, name in [
             ("chiyo", "chiyo"),
-            ("info", "info"), ("codex_info", "info-codex"),
-            ("codex_hook", "info-codex-hook"), ("runtime_worker", "info-runtime-worker"),
-            ("prepare_codex", "info-prepare-codex"),
+            ("runtime_worker", "info-runtime-worker"),
         ]:
             run(f"compile-{name}", [LAUNCHER, "dart", "compile", "exe",
                 "--target-os", "macos", "--target-arch", "arm64",
@@ -200,7 +198,7 @@ def main():
             run(f"sign-{name}", ["/usr/bin/codesign", "--force", "--sign", "-", str(cli / name)])
         run("compile-ssh-session", [str(ROOT / "scripts/build-macos-ssh-session.sh"), str(cli / "info-ssh-session")])
         run("sign-ssh-session", ["/usr/bin/codesign", "--force", "--sign", "-", str(cli / "info-ssh-session")])
-        shutil.copytree(ROOT / "integrations/codex/skills/agent-info-access", cli / "template")
+        shutil.copytree(ROOT / "integrations/skills/agent-info-access", cli / "template")
         run("diagnostic-build", [LAUNCHER, "dart", "build", "cli", "--target-os", "macos",
             "--target-arch", "arm64", "--target", "bin/macos-storage-check.dart",
             "--output", str(output / "diagnostic-build")], cwd=ROOT / "packages/info_storage")
@@ -247,13 +245,10 @@ def main():
             raise RuntimeError("Bundled tool dependency tree differs")
         shutil.copy2(tools_root / "manifest.json", provenance / "macos-tools.json")
         shutil.copytree(tools_root / "notices", notices / "macos-tools")
-        shutil.copy2(ROOT / "integrations/codex/MACOS-INTEGRATION.md", payload / "CODEX-INTEGRATION.md")
         # A sandboxed app cannot read its enclosing delivery directory. Keep a
-        # same-source integration payload inside its signed resources. External
-        # CLI paths remain available for existing host installations.
+        # same-source integration payload inside its signed resources.
         embedded = app / "Contents/Resources/AgentIntegration"
         shutil.copytree(cli, embedded / "cli")
-        shutil.copy2(payload / "CODEX-INTEGRATION.md", embedded / "CODEX-INTEGRATION.md")
         identity = {"appIdentity": "com.example.infoDesktop", "sourceCommit": commit}
         (app / "Contents/Resources/agent-source.json").write_text(json.dumps(identity) + "\n")
         (embedded / "manifest.json").write_text(json.dumps({
@@ -280,7 +275,7 @@ def main():
         primary = [
             app / "Contents/MacOS/info_desktop", app / "Contents/MacOS/info-runtime-worker",
             app / "Contents/MacOS/info-ssh-session", cli / "info-ssh-session",
-            *[cli / name for name in ["chiyo", "info", "info-codex", "info-codex-hook", "info-runtime-worker", "info-prepare-codex"]],
+            *[cli / name for name in ["chiyo", "info-runtime-worker"]],
             payload / "diagnostics/bin/macos-storage-check",
         ]
         if focus is not None:

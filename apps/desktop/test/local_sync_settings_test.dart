@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_cli/agent_client.dart';
-import 'package:info_remote/agent_connection.dart';
-import 'package:info_remote/automatic_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_desktop/desktop_bootstrap.dart';
 import 'package:info_desktop/desktop_controls.dart';
 import 'package:info_desktop/main.dart';
@@ -454,10 +453,10 @@ void main() {
         );
         expect(jsonEncode(proxy.requests), requests);
         await ui.resolve(() async {
-          final found = (await discoverAgentConnection(
+          final endpoint = (await discoverAppEndpoint(
             environment: {'CHIYO_CONNECTION_DIRECTORY': root.path},
           ))!;
-          final profile = await AgentConnectionProfile.read(found);
+          final profile = endpoint.toLocalProfile();
           expect(profile.isLocal, true);
           final client = AgentClient.remote(
             profile,

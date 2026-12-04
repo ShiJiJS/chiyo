@@ -2,14 +2,7 @@ part of 'chiyo_cli.dart';
 
 extension _ChiyoFill on ChiyoCli {
   DeviceCredentialBatchClient get _batchClient {
-    final profile = _activeContext.connection;
-    if (profile == null) {
-      throw const _PublicFailure(
-        'unsupported_capability',
-        '此旧聊天尚不支持新的填写方式，请用当前版本建立聊天；旧批准仍按原方式使用。',
-        3,
-      );
-    }
+    final profile = _activeEndpoint.toLocalProfile();
     final directory = environment['CHIYO_CONNECTION_DIRECTORY'];
     return DeviceCredentialBatchClient(
       profile,
@@ -64,11 +57,12 @@ extension _ChiyoFill on ChiyoCli {
     body.remove('summary');
     body.addAll(presentation.toProtocolJson());
     _validateFillBusiness(body);
+    final session = await _sessionInfo(_activeClient);
     final intent = await _intents.remember('fill-request', {
       'input': {
         ...body,
-        'agentName': _activeContext.agentName,
-        'externalChatId': _activeContext.chatId,
+        'agentName': session.agentName,
+        'externalChatId': session.chatId,
         'submissionVersion': 1,
       },
     }, operationId: o['operation'] as String?);
@@ -94,7 +88,7 @@ extension _ChiyoFill on ChiyoCli {
   }) async {
     final run = intent.kind == 'fill-run';
     final response = await _batchClient.execute(
-      _activeContext.secret,
+      _sessionSecret,
       run && recover
           ? {'command': 'batch-status', 'operationId': intent.operationId}
           : {

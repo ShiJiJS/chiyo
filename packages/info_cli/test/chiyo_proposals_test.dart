@@ -1,11 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_cli/chiyo_intents.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/private_connection_files.dart';
 import 'package:test/test.dart';
 
@@ -14,7 +13,9 @@ void main() {
   late MemoryInformationRepository repo;
   late InformationService service;
   late AgentServer server;
-  late File contextFile, business;
+  late Map<String, String> baseEnv;
+  late String sessionToken;
+  late File business;
   var generation = 1;
   InformationTemplateDescription template(String id) =>
       InformationTemplateDescription(
@@ -57,7 +58,7 @@ void main() {
     List<String> args, {
     Map<String, dynamic>? stdin,
   }) => ChiyoCli(
-    environment: {'CHIYO_CONTEXT': contextFile.path},
+    environment: {...baseEnv, 'CHIYO_SESSION_TOKEN': sessionToken},
     input: stdin == null
         ? const Stream.empty()
         : Stream.value(utf8.encode(jsonEncode(stdin))),
@@ -100,28 +101,39 @@ void main() {
         ],
       ),
     );
+    const token =
+        'AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
     server = await AgentServer.start(
       service.agent,
       port: 0,
-      connectionToken: '${'A' * 22}.${'B' * 43}',
+      connectionToken: token,
       libraryId: 'synthetic-library-1234',
     );
-    contextFile = File('${root.path}/chat/context.json');
-    final session = service.agent.openSession('Synthetic proposal CLI');
-    final profile = AgentConnectionProfile.local(
-      port: server.port,
-      libraryId: 'synthetic-library-1234',
-      deviceToken: '${'A' * 22}.${'B' * 43}',
+    await AppEndpointStore('${root.path}/endpoint').publish(
+      AppEndpoint(
+        port: server.port,
+        pid: pid,
+        token: token,
+        libraryId: 'synthetic-library-1234',
+      ),
     );
-    // This server intentionally uses its existing loopback transport. A remote
-    // HTTPS fixture covers authenticated online forwarding separately.
-    await ChiyoContext(
-      chatId: 'proposal-chat',
-      agentName: 'Fresh Agent',
-      secret: session,
-      port: server.port,
-      connection: profile,
-    ).saveNew(contextFile);
+    baseEnv = {
+      'CHIYO_CONNECTION_DIRECTORY': '${root.path}/endpoint',
+      'CHIYO_STATE_DIR': '${root.path}/state',
+    };
+    final opened = await ChiyoCli(environment: baseEnv).run([
+      'chat',
+      'start',
+      '--agent',
+      'Fresh Agent',
+      '--id',
+      'proposal-chat',
+      '--label',
+      'Synthetic proposal CLI',
+      '--json',
+    ]);
+    expect(opened.exitCode, 0, reason: opened.render());
+    sessionToken = (opened.output['data'] as Map)['sessionToken'] as String;
     business = File('${root.path}/input.json');
   });
   tearDown(() async {
@@ -269,7 +281,9 @@ void main() {
       expect((await call(args)).exitCode, 0);
       expect((await call(['operations', 'retry', 'submit-note'])).exitCode, 0);
       expect(repo.importProposals, hasLength(1));
-      await for (final file in contextFile.parent.list(recursive: true)) {
+      await for (final file in Directory(
+        '${root.path}/state',
+      ).list(recursive: true)) {
         if (file is File && file.path.endsWith('.json')) {
           expect(
             jsonEncode(
@@ -427,7 +441,7 @@ void main() {
       ], stdin: input);
       expect(submitted.exitCode, 0, reason: submitted.render());
       expect(repo.importProposals, hasLength(1));
-      await for (final file in contextFile.parent.list(recursive: true)) {
+      await for (final file in Directory('${root.path}/state').list(recursive: true)) {
         if (file is File && file.path.endsWith('.json')) {
           expect(
             jsonEncode(
@@ -440,17 +454,21 @@ void main() {
           );
         }
       }
-      final other = File('${root.path}/other-chat/context.json');
-      final old = await ChiyoContext.load(contextFile, environment: {});
-      await ChiyoContext(
-        chatId: 'other-chat',
-        agentName: 'Fresh Agent',
-        secret: service.agent.openSession('Other chat'),
-        port: server.port,
-        connection: old.connection,
-      ).saveNew(other);
+      final other = await ChiyoCli(environment: baseEnv).run([
+        'chat',
+        'start',
+        '--agent',
+        'Fresh Agent',
+        '--id',
+        'other-chat',
+        '--label',
+        'Other chat',
+        '--json',
+      ]);
+      expect(other.exitCode, 0, reason: other.render());
+      final otherToken = (other.output['data'] as Map)['sessionToken'] as String;
       final denied = await ChiyoCli(
-        environment: {'CHIYO_CONTEXT': other.path},
+        environment: {...baseEnv, 'CHIYO_SESSION_TOKEN': otherToken},
         input: Stream.value(utf8.encode(jsonEncode(input))),
       ).run(['proposals', 'submit', '--check', id, '--input', '-', '--json']);
       expect(denied.exitCode, 8);

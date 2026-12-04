@@ -168,11 +168,9 @@ def main(argv=None):
             if connection != expected.resolve(strict=True):
                 raise ValueError('Default or unrelated profile/App refused')
             identity = json.loads((connection / 'local-library.json').read_text(encoding='utf-8'))
-            profile = json.loads((connection / 'agent/agent-connection.json').read_text(encoding='utf-8'))
-            address = urlparse(profile.get('address', ''))
-            if (profile.get('role') != 'local-agent' or address.scheme != 'http' or
-                    address.hostname != '127.0.0.1' or profile.get('serverId') != 'local-' + identity.get('libraryId', '')):
-                raise ValueError('Expected the named synthetic local library')
+            endpoint = connection / 'app-endpoint.json'
+            if not endpoint.is_file():
+                raise ValueError('Expected running local App endpoint file')
             if state.get('requestAttempted'):
                 raise ValueError('Request already attempted; query the stable operation')
             state.update(cli=str(cli), cliSHA256=digest(cli), app=str(app), appSHA256=digest(app),
@@ -184,13 +182,13 @@ def main(argv=None):
             raise ValueError('CLI or ordinary App changed since request preparation')
         connection = Path(state['connectionDirectory'])
         env = {key: value for key, value in os.environ.items() if key not in
-               ['CHIYO_CONTEXT', 'CHIYO_CHAT_ID', 'CODEX_THREAD_ID', 'CHIYO_CONNECTION_DIRECTORY']}
+               ['CHIYO_SESSION_TOKEN', 'CHIYO_CHAT_ID', 'CHIYO_CONNECTION_DIRECTORY']}
         env['CHIYO_CONNECTION_DIRECTORY'] = str(connection)
         env['APPDATA'] = str(out / 'appdata')
         env['LOCALAPPDATA'] = str(out / 'localappdata')
-        context = out / 'chat/context.json'
-        if context.exists():
-            env['CHIYO_CONTEXT'] = str(context)
+        token_file = out / 'chat/session.token'
+        if token_file.exists():
+            env['CHIYO_SESSION_TOKEN'] = token_file.read_text(encoding='utf-8').strip()
 
         def call(name, words):
             result = subprocess.run([str(cli), *words, '--json'], env=env, capture_output=True, timeout=30)
@@ -209,10 +207,13 @@ def main(argv=None):
 
         if args.stage == 'request':
             (out / 'chat').mkdir(exist_ok=False)
-            successful('chat', ['chat', 'start', '--agent', 'Synthetic Native Windows QA',
-                '--id', 'native-windows-qa-' + state['nonce'], '--label', 'Synthetic native product proof',
-                '--context-out', str(context), '--connection', str(connection / 'agent/agent-connection.json')])
-            env['CHIYO_CONTEXT'] = str(context)
+            chat = successful('chat', ['chat', 'start', '--agent', 'Synthetic Native Windows QA',
+                '--id', 'native-windows-qa-' + state['nonce'], '--label', 'Synthetic native product proof'])
+            session_token = chat.get('sessionToken', '')
+            if not session_token:
+                raise ValueError('Expected sessionToken from chat start')
+            token_file.write_text(session_token + '\n', encoding='utf-8')
+            env['CHIYO_SESSION_TOKEN'] = session_token
             doctor = successful('doctor', ['doctor'])
             if doctor.get('fill', {}).get('native', {}).get('available') is not True:
                 raise ValueError('Ordinary App native capability is not ready')

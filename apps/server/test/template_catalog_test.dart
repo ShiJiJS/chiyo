@@ -5,7 +5,6 @@ import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -13,6 +12,7 @@ import 'package:info_storage/info_storage.dart';
 import 'package:info_workspace/plugin_transport.dart';
 import 'package:info_workspace/workspace_plugins.dart';
 import 'package:test/test.dart';
+import 'support/owner_agent_proxy.dart';
 import 'support/tls_fixture.dart';
 import 'support/template_fixture.dart';
 
@@ -48,7 +48,6 @@ void main() {
         runtime = await OnlineInformationRuntime.open(repository: repo);
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: serverId,
@@ -69,19 +68,12 @@ void main() {
       }
 
       await open();
-      final device = await owner.request('POST', '/v1/owner/devices', {
-        'operationId': 'enroll-template-cli',
-        'name': 'Synthetic CLI',
-      });
-      connection = AgentConnectionProfile(
-        address: owner.address,
-        deviceToken: device['deviceToken'] as String,
-        serverId: serverId,
-        certificate: await File(fixture.ca).readAsString(),
-      );
+      final proxy = await OwnerAgentProxy.start(() => owner);
+      connection = proxy.profile;
       cli = AgentClient.remote(connection);
       addTearDown(() async {
         cli.close();
+        await proxy.close();
         await close();
         await root.delete(recursive: true);
       });

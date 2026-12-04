@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/protocol_json.dart';
 import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 
 import 'chrome_browser_fill.dart';
@@ -437,9 +438,9 @@ final class DeviceCredentialBatchHost {
   }
 
   Future<AgentConnectionProfile> _profile(String serverId, String hash) async {
-    final current = await AutomaticConnectionStore(directory.path).agentFile();
-    if (current != null) {
-      final p = await AgentConnectionProfile.read(current);
+    final endpoint = await AppEndpointStore(directory.path).read();
+    if (endpoint != null) {
+      final p = endpoint.toLocalProfile();
       if (p.serverId == serverId && _profileHash(p) == hash) return p;
     }
     throw const CredentialUseFailure('session_mismatch');

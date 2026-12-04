@@ -4,7 +4,7 @@
 
 ## 申请与领取
 
-从 `catalog list` 确认真实的资料 ID 和 file 字段 ID。公开目录不包含原文件名、路径或原文。使用本聊天的私有配置；普通终端也可用，不需要切换为 Codex 聊天。
+从 `catalog list` 确认真实的资料 ID 和 file 字段 ID。公开目录不包含原文件名、路径或原文。使用本聊天的 `sessionToken`（通过 `CHIYO_SESSION_TOKEN` 或 `--session` 传入）；任何通用终端或 Agent 都可直接调用。
 
 ```bash
 chiyo access request --item ITEM_ID --field FILE_FIELD_ID --purpose "阅读简历并填写招聘网站" --json

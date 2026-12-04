@@ -30,7 +30,7 @@ def main():
     assert 1<=args.repeat<=3
     assert not args.package_output or args.repeat==1
     assert not args.crash_probe or args.repeat==1
-    cli=(args.cli_executable or REPO/'.scratch/d7-aot/info.exe').resolve()
+    cli=(args.cli_executable or REPO/'.scratch/d7-aot/chiyo.exe').resolve()
     runs=REPO/'.scratch/ssh-native-runs'
     runs.mkdir(parents=True,exist_ok=True)
     root=Path(tempfile.mkdtemp(prefix='synthetic-',dir=runs)).resolve()
@@ -60,9 +60,9 @@ def main():
               '--dart-define=CLI_EXECUTABLE='+str(cli),
               '--dart-define=SSH_EXECUTABLE='+env['D7_SSH_EXE'],'--dart-define=SSH_FIXTURE='+str(output),'--dart-define=SSH_FIXTURE_PORT='+env['D7_SSH_PORT']]
             if args.native_test in {'hosted_runtime_native_test.dart','reusable_runtime_native_test.dart'}:
-                adapter=cli.parent/'info-codex.exe';worker=cli.parent/'info-runtime-worker.exe'
-                assert adapter.is_file() and worker.is_file()
-                command+=['--dart-define=CODEX_EXECUTABLE='+str(adapter),'--dart-define=WORKER_EXECUTABLE='+str(worker)]
+                worker=cli.parent/'info-runtime-worker.exe'
+                assert worker.is_file()
+                command+=['--dart-define=WORKER_EXECUTABLE='+str(worker)]
                 if args.native_test=='reusable_runtime_native_test.dart':
                     command+=['--dart-define=EVIDENCE_DIRECTORY='+str(REPO/'build/qa-issue33/native-reuse')]
                 if env.get('HOSTED_SHORT_RUNS'):

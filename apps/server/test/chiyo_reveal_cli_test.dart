@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
 import 'support/device_credential_fixture.dart';
 
-Future<(File, String)> _prepare(DeviceCredentialFixture f) async {
+Future<(Map<String, String> env, String sessionToken, String credentialId)>
+_prepare(DeviceCredentialFixture f) async {
   final credential = await f.runtime.run(() async {
     final c = await f.runtime.service.owner.createStringCredential(
       name: 'Synthetic fallback',
@@ -23,18 +23,20 @@ Future<(File, String)> _prepare(DeviceCredentialFixture f) async {
       discoverable: true,
     );
   });
-  final opened = await f.agents.first.call('/session/lifecycle', {
+  final endpointDir = Directory('${f.root.path}/endpoint');
+  await f.publishEndpoint(endpointDir, index: 0);
+  final opened = await f.agents.first.call('/session/start', {
+    'agentName': 'Trial Agent',
     'chatLabel': 'Synthetic public reveal',
+    'externalChatId': 'synthetic-reveal',
   });
-  final file = File('${f.root.path}/cli-chat/context.json');
-  await ChiyoContext(
-    chatId: 'synthetic-reveal',
-    agentName: 'Trial Agent',
-    secret: opened['sessionSecret'] as String,
-    port: f.profiles.first.address.port,
-    connection: f.profiles.first,
-  ).saveNew(file);
-  return (file, credential.id);
+  final sessionToken = opened['sessionToken'] as String;
+  final env = {
+    'CHIYO_SESSION_TOKEN': sessionToken,
+    'CHIYO_CONNECTION_DIRECTORY': endpointDir.path,
+    'CHIYO_STATE_DIR': '${f.root.path}/state',
+  };
+  return (env, sessionToken, credential.id);
 }
 
 List<String> _request(String id) => [
@@ -58,10 +60,9 @@ void main() {
         loseFirstPath: '/v1/agent/credential-reveal/request',
       );
       addTearDown(f.dispose);
-      final (file, credential) = await _prepare(f);
-      Future<ChiyoRunResult> call(List<String> args) => ChiyoCli(
-        environment: {'CHIYO_CONTEXT': file.path},
-      ).run([...args, '--json']);
+      final (env, sessionToken, credential) = await _prepare(f);
+      Future<ChiyoRunResult> call(List<String> args) =>
+          ChiyoCli(environment: env).run([...args, '--json']);
       final unknown = await call(_request(credential));
       expect(unknown.exitCode, 7, reason: unknown.render());
       final original = f.runtime.service.owner.credentialUseRequests.single;
@@ -102,9 +103,8 @@ void main() {
           [const FieldInput('Host', '', 'synthetic.invalid')],
         ),
       );
-      final private = await ChiyoContext.load(file, environment: {});
       final collision = await f.agents.first.call('/request', {
-        'sessionSecret': private.secret,
+        'sessionSecret': sessionToken,
         'purpose': 'Synthetic unrelated read',
         'fields': [
           {'itemId': seed.id, 'fieldId': seed.fields.single.id},
@@ -141,10 +141,9 @@ void main() {
         loseFirstPath: '/v1/agent/credential-reveal/read',
       );
       addTearDown(f.dispose);
-      final (file, credential) = await _prepare(f);
-      Future<ChiyoRunResult> call(List<String> args) => ChiyoCli(
-        environment: {'CHIYO_CONTEXT': file.path},
-      ).run([...args, '--json']);
+      final (env, sessionToken, credential) = await _prepare(f);
+      Future<ChiyoRunResult> call(List<String> args) =>
+          ChiyoCli(environment: env).run([...args, '--json']);
       final requested = await call(_request(credential));
       expect(requested.exitCode, 0, reason: requested.render());
       final id = (requested.output['data'] as Map)['requestId'] as String;
@@ -202,12 +201,15 @@ void main() {
         (successful.output['data'] as Map)['secret'],
         'PRIVATE-SYNTHETIC-REVEAL',
       );
-      await for (final entity in file.parent.list(recursive: true)) {
-        if (entity is File && entity.path.endsWith('.json'))
+      await for (final entity in Directory(
+        env['CHIYO_STATE_DIR']!,
+      ).list(recursive: true)) {
+        if (entity is File && entity.path.endsWith('.json')) {
           expect(
-            await entity.readAsString(),
+            utf8.decode(await entity.readAsBytes(), allowMalformed: true),
             isNot(contains('PRIVATE-SYNTHETIC-REVEAL')),
           );
+        }
       }
       await f.runtime.run(
         () => f.runtime.service.owner.revokeCredentialUse(id),

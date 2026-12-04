@@ -137,8 +137,6 @@ chiyo credentials reveal read --request REQUEST_ID --json
 
 单独批准有效才返回原文；账户名称不等于密码。读取回复丢失时，同编号 read 和 operations retry 只核对原记录，不再次返回材料。已记录 completed 不能证明 AI 收到了原文，不能自动换新编号重读。普通状态、日志和本地操作文件均不保留密码。
 
-## 继续旧授权
+## SSH 私钥与范围边界
 
-旧 info-codex 协议保留其原授权语义，不能自动升级到新多项范围。仅继续已有旧聊天与批准时，用原 association、同版本 legacyCliPath 及其 --help；stdin 不进 shell／argv。原 request-use／run-use／operation-status／execution-status／execution-output 使用原准确计划和编号，旧记录的 alias 只沿用记录，不要求新多凭据流程起别名。
-
-旧 SSH ssh_identity 仍检查 App 信任的主机快照、非交互 OpenSSH、固定密钥版本及限时或明确 session 有效条件；不把整个 SSH 任务改成通用文件交付绕开主机信任或不限时规则。更换远端命令可在原获准范围内用新操作编号，改变主机、程序身份或接收位置需重新批准。撤销、结束或主机信任变化阻止新使用，不终止已经打开的连接。旧单次协议不因更换入口变成可复用许可。
+SSH `ssh_identity` 仍检查 App 信任的主机快照、非交互 OpenSSH、固定密钥版本及限时或明确 `session` 有效条件；不把整个 SSH 任务改成通用文件交付绕开主机信任或期限规则。更换远端命令可在原获准范围内用新操作编号，改变主机、程序身份或接收位置需重新批准。撤销、结束或主机信任变化阻止新使用，不终止已经打开的连接。单次协议不因更换入口变成可复用许可。

@@ -4,7 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
-import 'package:info_cli/codex_registration.dart';
+import 'package:info_cli/cli_registration.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -12,8 +12,6 @@ void main() {
   late File descriptor;
   const required = [
     'chiyo.exe',
-    'info-codex.exe',
-    'info-codex-hook.exe',
     'info-runtime-worker.exe',
   ];
 
@@ -47,15 +45,12 @@ void main() {
   });
 
   void expectUnified(Map<String, Object?> value) {
-    expect(value['schemaVersion'], 2);
+    expect(value['schemaVersion'], 3);
     expect(
       (value['cliPath'] as String).replaceAll('\\', '/'),
       endsWith('/cli/chiyo.exe'),
     );
-    expect(
-      (value['hookPath'] as String).replaceAll('\\', '/'),
-      endsWith('/cli/info-codex-hook.exe'),
-    );
+    expect(value.containsKey('hookPath'), isFalse);
     expect(
       (value['workerPath'] as String).replaceAll('\\', '/'),
       endsWith('/cli/info-runtime-worker.exe'),
@@ -67,6 +62,7 @@ void main() {
       'sessionSecret',
       'association',
       'CHIYO_CONTEXT',
+      'info-codex',
     ]) {
       expect(serialized, isNot(contains(privateField)));
     }
@@ -75,14 +71,20 @@ void main() {
   test(
     'Windows public registration selects chiyo and can repeat atomically',
     () async {
-      final first = await registerCodexRuntime(bundle, descriptor: descriptor);
+      final first = await registerChiyoCliRuntime(
+        bundle,
+        descriptor: descriptor,
+      );
       expectUnified(first);
       final row = (first['files'] as List).cast<Map>().singleWhere(
         (row) => row['path'] == 'chiyo.exe',
       );
       final bytes = await File('${bundle.path}/chiyo.exe').readAsBytes();
       expect(row['sha256'], sha256.convert(bytes).toString());
-      final second = await registerCodexRuntime(bundle, descriptor: descriptor);
+      final second = await registerChiyoCliRuntime(
+        bundle,
+        descriptor: descriptor,
+      );
       expectUnified(second);
       expect(jsonDecode(await descriptor.readAsString()), second);
       for (final name in required) {
@@ -95,30 +97,38 @@ void main() {
   );
 
   test(
-    'a schema1 descriptor upgrades while legacy binaries keep their role',
+    'a legacy schema2 descriptor upgrades to generic schema3 without agent-specific binaries',
     () async {
       await descriptor.parent.create();
       await descriptor.writeAsString(
         jsonEncode({
-          'schemaVersion': 1,
+          'schemaVersion': 2,
           'bundleDirectory': bundle.path,
           'cliPath': '${bundle.path}/info-codex.exe',
           'hookPath': '${bundle.path}/info-codex-hook.exe',
           'workerPath': '${bundle.path}/info-runtime-worker.exe',
           'skillPath': '${bundle.path}/template/SKILL.md',
           'files': [
-            for (final name in required.where((name) => name != 'chiyo.exe'))
-              {
-                'path': name,
-                'bytes': await File('${bundle.path}/$name').length(),
-                'sha256': sha256
-                    .convert(await File('${bundle.path}/$name').readAsBytes())
-                    .toString(),
-              },
+            {
+              'path': 'info-runtime-worker.exe',
+              'bytes': await File(
+                '${bundle.path}/info-runtime-worker.exe',
+              ).length(),
+              'sha256': sha256
+                  .convert(
+                    await File(
+                      '${bundle.path}/info-runtime-worker.exe',
+                    ).readAsBytes(),
+                  )
+                  .toString(),
+            },
           ],
         }),
       );
-      final value = await registerCodexRuntime(bundle, descriptor: descriptor);
+      final value = await registerChiyoCliRuntime(
+        bundle,
+        descriptor: descriptor,
+      );
       expectUnified(value);
       expect(jsonDecode(await descriptor.readAsString()), value);
     },
@@ -130,15 +140,15 @@ void main() {
       await descriptor.parent.create();
       final original = utf8.encode(
         jsonEncode({
-          'schemaVersion': 1,
-          'cliPath': '${bundle.path}/info-codex.exe',
+          'schemaVersion': 2,
+          'cliPath': '${bundle.path}/chiyo.exe',
           'files': <Object>[],
         }),
       );
       await descriptor.writeAsBytes(original);
       await File('${bundle.path}/chiyo.exe').delete();
       await expectLater(
-        registerCodexRuntime(bundle, descriptor: descriptor),
+        registerChiyoCliRuntime(bundle, descriptor: descriptor),
         throwsA(isA<FormatException>()),
       );
       expect(await descriptor.readAsBytes(), original);

@@ -43,6 +43,8 @@ class AgentClient {
        _local = connection != null && connection.isLocal
            ? AgentConnection(connection)
            : null,
+       _deviceProtocol = connection != null && !connection.isLocal,
+       _deviceProtocolChecked = connection == null || !connection.isLocal,
        _runtimeWorkerExecutable = runtimeWorkerExecutable,
        _usesDefaultCredentialStarter = credentialProcessStarter == null,
        _credentialProcessStarter =
@@ -79,7 +81,7 @@ class AgentClient {
   final Directory? deviceFileStateDirectory;
   final Directory? focusedFillHostDirectory;
   DeviceFocusedFillClient get _focusedFillHost => DeviceFocusedFillClient(
-    _remote!.profile,
+    (_remote ?? _local)!.profile,
     directory: focusedFillHostDirectory,
   );
   DeviceCredentialJournal? get _deviceCredentialJournal {
@@ -94,15 +96,40 @@ class AgentClient {
         : null;
   }
 
+  AgentConnectionProfile? get _maintenanceProfile =>
+      _remote?.profile ?? _local?.profile;
   late final Future<void> _deviceFileMaintenance =
-      _remote != null && deviceFileStateDirectory != null
+      _maintenanceProfile != null && deviceFileStateDirectory != null
       ? DeviceInformationFiles(
-          _remote.profile,
+          _maintenanceProfile!,
           deviceFileStateDirectory!,
           workerExecutable: _runtimeWorkerExecutable,
         ).maintain()
       : Future<void>.value();
   final AgentConnection? _remote, _local;
+  bool _deviceProtocol;
+  bool _deviceProtocolChecked;
+  AgentConnectionProfile? get _activeProfile =>
+      _remote?.profile ?? _local?.profile;
+
+  bool _updateDeviceProtocol(Map<String, dynamic> capabilities) {
+    _deviceProtocolChecked = true;
+    final caps = capabilities['capabilities'] as List? ?? const [];
+    _deviceProtocol =
+        _remote != null ||
+        (_local != null &&
+            (caps.contains('credential-device-execution.v1') ||
+                caps.contains('credential-device-focused-fill.v1')));
+    return _deviceProtocol;
+  }
+
+  Future<bool> _usesDeviceProtocol() async {
+    if (_deviceProtocolChecked) return _deviceProtocol;
+    final caps = await _call('/capabilities', {});
+    if (caps['status'] == 'ok') return _updateDeviceProtocol(caps);
+    return _remote != null;
+  }
+
   final bool hostedCredentialExecutions;
   final String? _runtimeWorkerExecutable;
   final CredentialProcessStarter _credentialProcessStarter;
@@ -373,22 +400,34 @@ class AgentClient {
           );
         }
         final result = await _call('/capabilities', {});
-        if (_remote != null &&
+        final hasConnection = (_remote ?? _local) != null;
+        if (hasConnection &&
             (Platform.isMacOS || Platform.isWindows) &&
             result['status'] == 'ok') {
+          final existingCaps = (result['capabilities'] as List? ?? const [])
+              .cast<Object?>()
+              .toList();
           final focused = await _focusedFillHost.execute(null, {
             'command': 'capabilities',
           });
-          final tools = Platform.isWindows
-              ? await WindowsBundledTools().read()
-              : await MacBundledTools().read();
+          final focusedCaps = focused['capabilities'] as List? ?? const [];
+          final mergedCaps = <Object?>[
+            ...existingCaps,
+            for (final c in focusedCaps)
+              if (!existingCaps.contains(c)) c,
+            if (!existingCaps.contains('credential-tools.v1'))
+              'credential-tools.v1',
+          ];
+          final tools = result.containsKey('credentialTools')
+              ? result['credentialTools']
+              : (Platform.isWindows
+                        ? await WindowsBundledTools().read()
+                        : await MacBundledTools().read())
+                    .map((t) => t.toJson())
+                    .toList();
           return {
             ...result,
-            'capabilities': [
-              ...result['capabilities'] as List,
-              ...focused['capabilities'] as List? ?? const [],
-              'credential-tools.v1',
-            ],
+            'capabilities': mergedCaps,
             'supportedCredentialReceivers': [
               for (final receiver in CredentialLaunchPlan.supportedReceivers)
                 if ((result['supportedCredentialReceivers'] as List? ??
@@ -397,7 +436,7 @@ class AgentClient {
                   receiver,
             ],
             'credentialToolScope': 'current_device',
-            'credentialTools': tools.map((t) => t.toJson()).toList(),
+            'credentialTools': tools,
           };
         }
         return result;
@@ -651,6 +690,22 @@ class AgentClient {
           ])
             if (input.containsKey(key)) key: input[key],
         });
+      case 'session-start':
+        if (_session != null) return {'status': 'invalid_request'};
+        final result = await _call('/session/start', {
+          'chatLabel': input['chatLabel'],
+          if (input['agentName'] != null) 'agentName': input['agentName'],
+          if (input['externalChatId'] != null)
+            'externalChatId': input['externalChatId'],
+        });
+        final token = result['sessionToken'];
+        if (result['status'] == 'ok' && token is String) {
+          _session = token;
+          if (result['chatId'] is String) {
+            _externalChatId = result['chatId'] as String;
+          }
+        }
+        return result;
       case 'session':
         if (_session != null) return {'status': 'invalid_request'};
         if (input.containsKey('externalChatId') &&

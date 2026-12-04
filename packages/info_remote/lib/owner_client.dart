@@ -162,6 +162,73 @@ final class OwnerClient implements OwnerTransport {
     }
   }
 
+  Future<Map<String, dynamic>> forwardAgent(
+    String path,
+    Map<String, dynamic> body, {
+    String? deviceId,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (!path.startsWith('/') || path.contains('?') || path.contains('#')) {
+      return {'status': 'invalid_request'};
+    }
+    HttpClientRequest? active;
+    var expired = false;
+    try {
+      return await (() async {
+        final target = address.resolve('/v1/owner/agent$path');
+        if (target.origin != address.origin) {
+          return {'status': 'invalid_request'};
+        }
+        final request = active = await _http.postUrl(target);
+        request.followRedirects = false;
+        if (expired) {
+          request.abort();
+          throw TimeoutException('Request expired');
+        }
+        request.headers.set('authorization', 'Bearer $_token');
+        if (serverId.isNotEmpty) {
+          request.headers.set('x-chiyo-server-id', serverId);
+        }
+        if (deviceId != null && deviceId.isNotEmpty) {
+          request.headers.set('x-chiyo-device-id', deviceId);
+        }
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+        final response = await request.close().timeout(timeout);
+        if (serverId.isNotEmpty &&
+            response.headers.value('x-chiyo-server-id') != serverId) {
+          return {'status': 'service_unavailable'};
+        }
+        final bytes = <int>[];
+        await for (final chunk in response.timeout(timeout)) {
+          if (bytes.length + chunk.length > 32 * 1024 * 1024) {
+            return {'status': 'invalid_request'};
+          }
+          bytes.addAll(chunk);
+        }
+        final value = jsonDecode(utf8.decode(bytes));
+        if (value is! Map<String, dynamic>) {
+          return {'status': 'service_unavailable'};
+        }
+        if (response.statusCode == 200 ||
+            ({400, 401, 403, 409}.contains(response.statusCode) &&
+                value['status'] is String)) {
+          return value;
+        }
+        return {'status': 'service_unavailable'};
+      })().timeout(
+        timeout,
+        onTimeout: () {
+          expired = true;
+          active?.abort();
+          throw TimeoutException('Request expired');
+        },
+      );
+    } on Object {
+      return {'status': 'service_unavailable'};
+    }
+  }
+
   Future<List<InformationItem>> information() async =>
       ((await request('GET', '/v1/owner/information'))['items'] as List)
           .map((item) => informationFromJson(item as Map<String, dynamic>))

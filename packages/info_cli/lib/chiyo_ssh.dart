@@ -91,12 +91,13 @@ extension _ChiyoSsh on ChiyoCli {
           'SSH 登录申请的 credentialUse 必须为 login；sudo 需另行申请。',
         );
       }
+      final session = await _sessionInfo(client);
       input.addAll({
         'credentialId': credential,
         'version': version,
         ...presentation.toProtocolJson(),
-        'agentName': _activeContext.agentName,
-        'externalChatId': _activeContext.chatId,
+        'agentName': session.agentName,
+        'externalChatId': session.chatId,
         'validity': target?.validity ?? o['validity'],
         if (target != null) 'target': target.toJson(),
       });

@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_cli/device_credential_host.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_workspace/approval_transport.dart';
 import 'package:info_workspace/history_transport.dart';
 import 'package:info_workspace/workspace_source.dart';
@@ -17,27 +17,31 @@ class _ProgramTrial {
   final DeviceCredentialFixture f;
   final AgentConnectionProfile? localProfile;
   AgentConnectionProfile get profile => localProfile ?? f.profiles.first;
-  late final ChiyoContext context;
-  late final File contextFile, business, gate, counter;
+  late final String sessionToken, endpointDir, stateDir;
+  late final File business, gate, counter;
   late final Directory state;
   late ManagedCredential password, token, key;
   late Map<String, dynamic> launch;
   Future<void> open() async {
+    endpointDir = '${f.root.path}/endpoint';
+    stateDir = '${f.root.path}/state';
+    await AppEndpointStore(endpointDir).publish(
+      AppEndpoint(
+        port: profile.address.port,
+        pid: pid,
+        token: profile.deviceToken,
+        libraryId: profile.serverId,
+      ),
+    );
     final connection = AgentConnection(profile);
-    final opened = await connection.call('/session/lifecycle', {
+    final opened = await connection.call('/session/start', {
+      'agentName': 'Trial Agent',
       'chatLabel': 'Synthetic program CLI',
+      'externalChatId': 'synthetic-program-cli',
     });
     connection.close();
-    context = ChiyoContext(
-      chatId: 'synthetic-program-cli',
-      agentName: 'Trial Agent',
-      secret: opened['sessionSecret'] as String,
-      port: profile.address.port,
-      connection: profile,
-    );
-    contextFile = File('${f.root.path}/cli-chat/context.json');
-    await context.saveNew(contextFile);
-    state = Directory('${contextFile.parent.path}/device-files');
+    sessionToken = opened['sessionToken'] as String;
+    state = Directory('$stateDir/device-files');
     gate = File('${f.root.path}/release');
     counter = File('${f.root.path}/start-count');
     business = File('${f.root.path}/program.json');
@@ -103,10 +107,13 @@ class _ProgramTrial {
 
   Future<ChiyoRunResult> call(List<String> args) async {
     final binary = Platform.environment['CHIYO_TEST_EXECUTABLE'];
+    final baseEnv = {
+      'CHIYO_SESSION_TOKEN': sessionToken,
+      'CHIYO_CONNECTION_DIRECTORY': endpointDir,
+      'CHIYO_STATE_DIR': stateDir,
+    };
     if (binary == null) {
-      return ChiyoCli(
-        environment: {'CHIYO_CONTEXT': contextFile.path},
-      ).run([...args, '--json']);
+      return ChiyoCli(environment: baseEnv).run([...args, '--json']);
     }
     final environment = Map<String, String>.from(Platform.environment)
       ..removeWhere(
@@ -115,7 +122,7 @@ class _ProgramTrial {
     final result = await Process.run(
       binary,
       [...args, '--json'],
-      environment: {...environment, 'CHIYO_CONTEXT': contextFile.path},
+      environment: {...environment, ...baseEnv},
       includeParentEnvironment: false,
       runInShell: false,
       stdoutEncoding: utf8,
@@ -277,7 +284,7 @@ void main() {
       expect(ended['outputAvailable'], true);
       expect(ended['outputState'], 'retained');
       final serverOnly = await f.agents.first.call('/operations/show', {
-        'sessionSecret': trial.context.secret,
+        'sessionSecret': trial.sessionToken,
         'id': 'one-program',
       });
       expect(serverOnly['outputLocation'], 'execution-device');
@@ -357,7 +364,7 @@ void main() {
         await Directory(finalOperation.progress.materialLease!.path).exists(),
         false,
       );
-      expect(output.render(), isNot(contains(trial.context.secret)));
+      expect(output.render(), isNot(contains(trial.sessionToken)));
       // Loss of the original volatile cache is reported honestly. Querying
       // must not start another Host or repeat the successful business action.
       await trial.close();

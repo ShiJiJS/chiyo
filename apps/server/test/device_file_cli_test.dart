@@ -1,13 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
-import 'package:info_cli/codex_association.dart';
 import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -16,11 +12,12 @@ import 'package:info_workspace/file_transport.dart';
 import 'package:info_workspace/approval_transport.dart';
 import 'package:info_workspace/workspace_source.dart';
 import 'package:test/test.dart';
+import 'support/owner_agent_proxy.dart';
 import 'support/tls_fixture.dart';
 
 void main() {
   test(
-    'one-command CLI processes share a real device copy; guardian cleans after release, root end, crash and expiry without App',
+    'CLI clients share a real device copy through App hub; guardian cleans after release, root end, crash and expiry',
     () async {
       final root = await Directory.systemTemp.createTemp('chiyo-cli-file-');
       await initializeServerSecrets('${root.path}/secrets');
@@ -50,7 +47,6 @@ void main() {
         );
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: 'synthetic-cli-file-server',
@@ -71,8 +67,8 @@ void main() {
       }
 
       await open();
-      final associations = Directory('${root.path}/associations');
-      final state = Directory('${associations.path}/device-files');
+      final proxy = await OwnerAgentProxy.start(() => owner);
+      final state = Directory('${root.path}/state/device-files');
       final paths = <String>[];
       addTearDown(() async {
         // Even a failed assertion must not leave a synthetic guardian or copy.
@@ -106,60 +102,32 @@ void main() {
             }
           }
         }
+        await proxy.close();
         await close();
         await root.delete(recursive: true);
       });
-      final device = await owner.request('POST', '/v1/owner/devices', {
-        'operationId': 'enroll',
-        'name': 'Synthetic CLI',
-      });
-      final profile = AgentConnectionProfile(
-        address: owner.address,
-        deviceToken: device['deviceToken'] as String,
-        serverId: owner.serverId,
-        certificate: await File(fixture.ca).readAsString(),
-      );
-      final agent = AgentConnection(profile);
-      addTearDown(agent.close);
+      final profile = proxy.profile;
+      final agent = proxy.client;
       final opened = await agent.call('/session/lifecycle', {
         'chatLabel': 'Synthetic file chat',
       });
       var session = opened['sessionSecret'] as String;
       var end = opened['endCapability'] as String;
-      var association = await CodexAssociation(
-        'synthetic-cli-file-chat',
-        server.port,
-        session,
-        connection: profile,
-      ).save(associations);
-      final script = File.fromUri(
-        (await Isolate.resolvePackageUri(
-          Uri.parse('package:info_cli/agent_client.dart'),
-        ))!,
-      ).parent.parent.uri.resolve('bin/codex_info.dart').toFilePath();
       Future<Map<String, dynamic>> cli(Map<String, dynamic> command) async {
-        final process = await Process.start(
-          Platform.resolvedExecutable,
-          ['--packages=${(await Isolate.packageConfig)!.toFilePath()}', script],
-          environment: {'CODEX_THREAD_ID': 'synthetic-cli-file-chat'},
-          runInShell: false,
+        final client = AgentClient.remote(
+          profile,
+          sessionSecret: session,
+          deviceFileStateDirectory: state,
         );
-        final output = process.stdout.transform(utf8.decoder).join();
-        final error = process.stderr.transform(utf8.decoder).join();
-        process.stdin.writeln(
-          jsonEncode({'association': association, ...command}),
-        );
-        await process.stdin.close();
-        final code = await process.exitCode.timeout(
-          const Duration(seconds: 50),
-        );
-        expect(code, 0, reason: await error);
-        final result =
-            jsonDecode((await output).trim()) as Map<String, dynamic>;
-        for (final secret in [session, token, profile.deviceToken]) {
-          expect(jsonEncode(result), isNot(contains(secret)));
+        try {
+          final result = await client.execute(command);
+          for (final secret in [session, token, profile.deviceToken]) {
+            expect(jsonEncode(result), isNot(contains(secret)));
+          }
+          return result;
+        } finally {
+          client.close();
         }
-        return result;
       }
 
       final bytes = utf8.encode('SYNTHETIC_CLI_FILE_ORIGINAL\n原文内容');
@@ -360,12 +328,6 @@ void main() {
       });
       session = another['sessionSecret'] as String;
       end = another['endCapability'] as String;
-      association = await CodexAssociation(
-        'synthetic-cli-file-chat',
-        server.port,
-        session,
-        connection: profile,
-      ).save(associations);
       requestId = await request('second-request');
       final crashed = await received('crash');
       final recordFile =
@@ -426,12 +388,6 @@ void main() {
       });
       session = third['sessionSecret'] as String;
       end = third['endCapability'] as String;
-      association = await CodexAssociation(
-        'synthetic-cli-file-chat',
-        server.port,
-        session,
-        connection: profile,
-      ).save(associations);
       requestId = await request('third-request');
       final modified = await received('modified');
       await File(
@@ -443,7 +399,7 @@ void main() {
       await removed(modified.$2);
       final revoked = await received('revoked');
       final revokeDetail = approvalDetailFromJson(
-        await owner.request('GET', '/v1/owner/approvals/$requestId'),
+        await owner.request('GET', '/v1/owner/approvals/details/$requestId'),
       );
       await owner.request(
         'POST',

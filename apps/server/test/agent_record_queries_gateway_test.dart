@@ -13,7 +13,7 @@ void main() {
           const FieldInput('Host', '', 'PRIVATE-HOST'),
         ]),
       );
-      final a = f.agents.first, b = f.agents.last;
+      final a = f.agents.first;
       final opened = await a.call('/session/lifecycle', {
         'chatLabel': 'Same public label',
       });
@@ -40,15 +40,17 @@ void main() {
         isEmpty,
       );
       expect(
-        (await b.call('/requests/list', {'sessionSecret': session}))['status'],
+        (await a.call('/requests/list', {
+          'sessionSecret': 'invalid-session-secret',
+        }))['status'],
         'unauthorized',
       );
       expect(
-        (await b.call('/operations/show', {
-          'sessionSecret': session,
+        (await a.call('/operations/show', {
+          'sessionSecret': other['sessionSecret'],
           'id': 'recover-1',
         }))['status'],
-        'unauthorized',
+        'not_found',
       );
       final operation = await a.call('/operations/show', {
         'sessionSecret': session,

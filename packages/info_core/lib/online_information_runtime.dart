@@ -195,6 +195,10 @@ final class OnlineInformationRuntime {
           'label': entry.value,
           'binding': service._sessionBindings[entry.key],
           'ended': service._endedSessions.contains(entry.key),
+          if (service._sessionMetadata[entry.key] case final meta?) ...{
+            'chatId': meta.chatId,
+            if (meta.agentName.isNotEmpty) 'agentName': meta.agentName,
+          },
         },
     ],
     'endCapabilities': {...service._endCapabilities},
@@ -289,6 +293,14 @@ final class OnlineInformationRuntime {
         }
         service._sessions[secret] = text(row['label'], 200);
         service._sessionBindings[secret] = text(row['binding'], 200);
+        if (row['chatId'] is String) {
+          service._sessionMetadata[secret] = (
+            chatId: text(row['chatId'], 200),
+            agentName: row['agentName'] is String
+                ? text(row['agentName'], 200)
+                : '',
+          );
+        }
         if (row['ended'] as bool) ended.add(secret);
       }
       if (data['version'] == 3 || data['version'] == 4) {

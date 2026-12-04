@@ -12,7 +12,6 @@ import 'package:info_desktop/workspace/remote_workspace_source.dart';
 import 'package:info_desktop/workspace/library_controller.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/server_configuration.dart';
@@ -53,7 +52,6 @@ void main() {
           runtime = await core.OnlineInformationRuntime.open(repository: repo);
           server = await OnlineServer.start(
             runtime: runtime,
-            devices: AgentDeviceRegistry(repo),
             tls: tls,
             ownerToken: token,
             serverId: 'synthetic-cache-server',

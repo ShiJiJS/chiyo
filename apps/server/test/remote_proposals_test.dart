@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -13,6 +12,7 @@ import 'package:info_workspace/workspace_information_codec.dart';
 import 'package:info_workspace/workspace_source.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+import 'support/owner_agent_proxy.dart';
 import 'support/tls_fixture.dart';
 
 void main() {
@@ -45,7 +45,6 @@ void main() {
         runtime = await OnlineInformationRuntime.open(repository: repo);
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: 'remote-proposals-synthetic',
@@ -66,76 +65,29 @@ void main() {
       }
 
       await open();
+      final proxy = await OwnerAgentProxy.start(() => owner);
       addTearDown(() async {
+        await proxy.close();
         await close();
         await root.delete(recursive: true);
       });
       await runtime.run(
         () => runtime.service.owner.createDirectory('Existing'),
       );
-      final enrolled = await owner.request('POST', '/v1/owner/devices', {
-        'operationId': 'proposal-enrollment',
-        'name': 'Synthetic proposal CLI',
+      final opened = await proxy.client.call('/session/lifecycle', {
+        'chatLabel': 'Synthetic proposal CLI',
       });
-      final config = await AgentConnectionProfile(
-        address: owner.address,
-        deviceToken: enrolled['deviceToken'] as String,
-        serverId: owner.serverId,
-        certificate: await File(fixture.ca).readAsString(),
-      ).saveIn(Directory('${root.path}/connection'));
-      Future<Map<String, dynamic>> invoke(
-        String entry,
-        Map<String, Object?> input, {
-        List<String> args = const [],
-      }) async {
-        final process = await Process.start(
-          Platform.resolvedExecutable,
-          ['run', 'bin/$entry.dart', ...args],
-          workingDirectory: Directory('../../packages/info_cli').absolute.path,
-          environment: {'CODEX_THREAD_ID': 'proposal-root'},
-        );
-        final output = utf8.decoder.bind(process.stdout).join();
-        final errors = utf8.decoder.bind(process.stderr).join();
-        try {
-          process.stdin.writeln(jsonEncode(input));
-          await process.stdin.close();
-          expect(
-            await process.exitCode.timeout(const Duration(seconds: 30)),
-            0,
-          );
-          final text = await output;
-          await errors;
-          return jsonDecode(text.trim().split('\n').last)
-              as Map<String, dynamic>;
-        } finally {
-          process.kill();
-        }
-      }
-
-      final started = await invoke(
-        'codex_hook',
-        {
-          'hook_event_name': 'SessionStart',
-          'source': 'startup',
-          'session_id': 'proposal-root',
-        },
-        args: [
-          '--connection',
-          config.path,
-          '--state-root',
-          '${root.path}/state',
-        ],
+      final session = opened['sessionSecret'] as String;
+      final endCapability = opened['endCapability'] as String;
+      final client = AgentClient.remote(
+        proxy.profile,
+        sessionSecret: session,
       );
-      final association =
-          jsonDecode(
-                started['hookSpecificOutput']['additionalContext'] as String,
-              )['association']
-              as String;
+      addTearDown(client.close);
       Future<Map<String, dynamic>> cli(
         String command, [
         Map<String, Object?> values = const {},
-      ]) => invoke('codex_info', {
-        'association': association,
+      ]) => client.execute({
         'command': command,
         if (command == 'import-submit' || command == 'update-submit') ...{
           'title': command == 'import-submit' ? '新增合成关联文档' : '修改合成文档正文',
@@ -555,16 +507,9 @@ void main() {
       // snapshot still cannot bypass the normal proposal validation.
       expect(denied['status'], 'template_changed');
       expect(runtime.service.owner.credentials, isEmpty);
-      await invoke(
-        'codex_hook',
-        {'hook_event_name': 'SessionEnd', 'session_id': 'proposal-root'},
-        args: [
-          '--connection',
-          config.path,
-          '--state-root',
-          '${root.path}/state',
-        ],
-      );
+      await proxy.client.call('/session/end', {
+        'endCapability': endCapability,
+      });
       expect(
         (await cli('import-submit', submission))['status'],
         isNot('pending'),

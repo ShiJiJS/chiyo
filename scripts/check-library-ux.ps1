@@ -43,7 +43,7 @@ try {
         Invoke-Checked $dartExe @('test','test/organization_management_test.dart','test/library_test.dart','test/organization_tasks_test.dart','test/recycle_test.dart','--reporter','expanded')
       }elseif($kind -eq 'cli') {
         Invoke-Checked $dartExe @('analyze','--fatal-infos')
-        $testFiles=if($FullCli){@('test/')}else{@('test/file_credential_runtime_test.dart','test/file_json_lines_test.dart','test/codex_process_test.dart','test/bundle_preparation_test.dart','test/codex_focused_fill_test.dart','test/codex_information_files_test.dart')}
+        $testFiles=if($FullCli){@('test/')}else{@('test/file_credential_runtime_test.dart','test/file_json_lines_test.dart','test/chiyo_cli_test.dart','test/chiyo_files_test.dart','test/chiyo_proposals_test.dart')}
         Invoke-Checked $dartExe (@('test','--concurrency','1','--reporter','expanded') + $testFiles)
       }else {
         Invoke-Checked $dartExe @('analyze','--fatal-infos')

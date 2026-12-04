@@ -1,10 +1,10 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:test/test.dart';
+import 'support/ordinary_file_cli.dart';
 
 void main() {
   test(
@@ -44,30 +44,13 @@ void main() {
       final service = InformationService(repository: store);
       final server = await AgentServer.start(service.agent, port: 0);
       addTearDown(server.close);
-      final process = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${server.port}',
-      ], workingDirectory: '../info_cli');
-      final lines = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = process.stderr.transform(utf8.decoder).join();
+      final cli = await OrdinaryFileCli.start(server.port);
       addTearDown(() async {
-        await process.stdin.close();
-        process.kill();
-        await lines.cancel();
+        await cli.close();
         await service.close();
       });
-      Future<Map<String, dynamic>> command(Map<String, dynamic> input) async {
-        process.stdin.writeln(jsonEncode(input));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 20)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
+      Future<Map<String, dynamic>> command(Map<String, dynamic> input) =>
+          cli.command(input);
 
       final catalog = await command({'command': 'catalog'});
       expect(catalog.toString(), isNot(contains('fictional-reopened.invalid')));
@@ -110,9 +93,6 @@ void main() {
         }))['status'],
         'unauthorized',
       );
-      await process.stdin.close();
-      expect(await process.exitCode, 0);
-      expect(await errors, isEmpty);
     },
     skip: !Platform.isWindows,
   );

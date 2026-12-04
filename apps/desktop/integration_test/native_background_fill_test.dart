@@ -7,11 +7,12 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_desktop/desktop_runtime.dart';
 import 'package:info_desktop/storage_desktop_launcher.dart';
 import 'package:info_desktop/workspace/workspace_app.dart';
+import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_workspace/approval_transport.dart';
@@ -205,35 +206,16 @@ void main() {
         fixture = f;
         final appDirectory = Directory('${f.root.path}/native-app');
         await ui.resolve(
-          () => AutomaticConnectionStore(appDirectory.path).publish(
+          () => AutomaticConnectionStore(appDirectory.path).publishOwner(
             ConnectionProfile(
               address: f.owner.address.toString(),
               token: f.token,
               serverId: f.owner.serverId,
               certificate: f.certificate,
             ).toJson(),
-            f.profiles.first,
           ),
         );
-        final chat = await ui.resolve(
-          () => f.agents.first.call('/session/lifecycle', {
-            'chatLabel': 'Synthetic native full App acceptance',
-          }),
-        );
-        final context = ChiyoContext(
-          chatId: 'synthetic-native-$nonce',
-          agentName: 'Synthetic acceptance Agent',
-          secret: chat['sessionSecret'] as String,
-          port: f.profiles.first.address.port,
-          connection: f.profiles.first,
-        );
-        forbidden.addAll([
-          context.secret,
-          f.token,
-          f.profiles.first.deviceToken,
-        ]);
-        final contextFile = File('${f.root.path}/chat/context.json');
-        await ui.resolve(() => context.saveNew(contextFile));
+        forbidden.add(f.token);
         final credential = await ui.resolve(
           () => f.runtime.run(() async {
             final c = await f.runtime.service.owner.createStringCredential(
@@ -267,6 +249,24 @@ void main() {
           ).existsSync(),
         );
         await ui.until(() => find.byType(WorkspaceApp).evaluate().length == 1);
+        final endpoint = (await ui.resolve(
+          () => AppEndpointStore(appDirectory.path).read(),
+        ))!;
+        forbidden.add(endpoint.token);
+        final chat = await ui.resolve(() async {
+          final connection = AgentConnection(endpoint.toLocalProfile());
+          try {
+            return await connection.call('/session/start', {
+              'agentName': 'Synthetic acceptance Agent',
+              'chatLabel': 'Synthetic native full App acceptance',
+              'externalChatId': 'synthetic-native-$nonce',
+            });
+          } finally {
+            connection.close();
+          }
+        });
+        final sessionToken = chat['sessionToken'] as String;
+        forbidden.add(sessionToken);
         final environment = Map<String, String>.from(Platform.environment)
           ..removeWhere(
             (key, _) => key.startsWith('CHIYO_') || key.startsWith('CODEX_'),
@@ -279,8 +279,9 @@ void main() {
             [...args, '--json'],
             environment: {
               ...environment,
-              'CHIYO_CONTEXT': contextFile.path,
+              'CHIYO_SESSION_TOKEN': sessionToken,
               'CHIYO_CONNECTION_DIRECTORY': appDirectory.path,
+              'CHIYO_STATE_DIR': '${f.root.path}/state',
             },
             includeParentEnvironment: false,
             stdoutEncoding: utf8,

@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/owner_authentication.dart';
@@ -31,8 +32,12 @@ class DeviceCredentialFixture {
   late OnlineInformationRuntime runtime;
   late OnlineServer server;
   late OwnerClient owner;
+  OwnerClient? proxyOwner;
+  final appServers = <AgentServer>[];
+  final endpoints = <AppEndpoint>[];
   final profiles = <AgentConnectionProfile>[];
   final agents = <AgentConnection>[];
+  final _localServices = <InformationService>[];
   HttpServer? proxy;
   HttpClient? upstream;
   int claimPosts = 0;
@@ -115,25 +120,59 @@ class DeviceCredentialFixture {
     f.connectionPassword = connectionPassword;
     f._testKeys = testKeys;
     await f.open();
-    if (loseFirstClaim || loseFirstPath != null) await f._proxy(loseFirstPath);
-    for (var i = 0; i < 2; i++) {
-      final device = await f.owner.request('POST', '/v1/owner/devices', {
-        'operationId': 'device-$i',
-        'name': 'Synthetic device $i',
-      });
-      final profile = AgentConnectionProfile(
-        address: f.proxy == null
-            ? f.owner.address
-            : Uri.parse('https://127.0.0.1:${f.proxy!.port}'),
-        deviceToken: device['deviceToken'] as String,
-        serverId: f.owner.serverId,
-        certificate: f.certificate,
+    if (loseFirstClaim || loseFirstPath != null) {
+      await f._proxy(loseFirstPath);
+      f.proxyOwner = await OwnerClient.connect(
+        address: Uri.parse('https://127.0.0.1:${f.proxy!.port}'),
+        token: token,
+        trust: trust,
       );
+    }
+    String randomSegment(int length) => base64Url
+        .encode(List.generate(length, (_) => Random.secure().nextInt(256)))
+        .replaceAll('=', '');
+    for (var i = 0; i < 2; i++) {
+      final localService = InformationService.fictional();
+      f._localServices.add(localService);
+      final appToken = '${randomSegment(16)}.${randomSegment(32)}';
+      final deviceId = appToken.split('.').first;
+      final appServer = await AgentServer.start(
+        localService.agent,
+        port: 0,
+        connectionToken: appToken,
+        libraryId: f.owner.serverId,
+        enableReusableCredentialUse: true,
+        enableFocusedFill: true,
+        enableInformationFiles: true,
+        enableCredentialBatches: true,
+        modeInfo: () => (
+          mode: 'server',
+          approvalLocation: 'server',
+          libraryId: f.owner.serverId,
+        ),
+        upstreamHandler: (path, body) => (f.proxyOwner ?? f.owner).forwardAgent(
+          path,
+          body,
+          deviceId: deviceId,
+        ),
+      );
+      f.appServers.add(appServer);
+      final endpoint = AppEndpoint(
+        port: appServer.port,
+        pid: pid,
+        token: appToken,
+        libraryId: f.owner.serverId,
+      );
+      f.endpoints.add(endpoint);
+      final profile = endpoint.toLocalProfile();
       f.profiles.add(profile);
       f.agents.add(AgentConnection(profile));
     }
     return f;
   }
+
+  Future<void> publishEndpoint(Directory directory, {int index = 0}) =>
+      AppEndpointStore(directory.path).publish(endpoints[index]);
 
   Future<void> _proxy([String? loseFirstPath]) async {
     upstream = HttpClient(context: trust);
@@ -150,6 +189,7 @@ class DeviceCredentialFixture {
           'authorization',
           'content-type',
           'x-chiyo-server-id',
+          'x-chiyo-device-id',
         ]) {
           final value = request.headers.value(key);
           if (value != null) next.headers.set(key, value);
@@ -160,9 +200,12 @@ class DeviceCredentialFixture {
           [],
           (a, b) => a..addAll(b),
         );
-        final claiming =
-            request.uri.path ==
-            (loseFirstPath ?? '/v1/agent/credential-use/device/operation');
+        final targetPath = loseFirstPath == null
+            ? '/v1/owner/agent/credential-use/device/operation'
+            : (loseFirstPath.startsWith('/v1/agent/')
+                  ? '/v1/owner/agent/${loseFirstPath.substring('/v1/agent/'.length)}'
+                  : loseFirstPath);
+        final claiming = request.uri.path == targetPath;
         if (claiming) claimPosts++;
         if (claiming && claimPosts == 1) {
           (await request.response.detachSocket(writeHeaders: false)).destroy();
@@ -283,7 +326,6 @@ class DeviceCredentialFixture {
     );
     server = await OnlineServer.start(
       runtime: runtime,
-      devices: AgentDeviceRegistry(repo),
       tls: tls,
       ownerToken: token,
       ownerAuthentication: authentication,
@@ -318,12 +360,27 @@ class DeviceCredentialFixture {
     final port = server.port;
     await close();
     await open(port);
+    if (proxy != null) {
+      proxyOwner?.close();
+      proxyOwner = await OwnerClient.connect(
+        address: Uri.parse('https://127.0.0.1:${proxy!.port}'),
+        token: token,
+        trust: trust,
+      );
+    }
     agents.clear();
     agents.addAll(profiles.map(AgentConnection.new));
   }
 
   Future<void> dispose() async {
     await close();
+    proxyOwner?.close();
+    for (final s in appServers) {
+      await s.close();
+    }
+    for (final s in _localServices) {
+      await s.close();
+    }
     await proxy?.close(force: true);
     upstream?.close(force: true);
     await root.delete(recursive: true);

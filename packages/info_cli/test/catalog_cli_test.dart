@@ -1,6 +1,5 @@
-import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:test/test.dart';
@@ -31,31 +30,18 @@ void main() {
         const FieldInput('Host', 'Network address', 'other.invalid'),
       ]);
       final server = await AgentServer.start(service.agent, port: 0);
-      final process = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${server.port}',
-      ]);
-      final output = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      final client = AgentClient(
+        server.port,
+        externalChatId: 'synthetic-catalog-cli-test',
+        requireSubmissionMetadata: true,
       );
-      final errors = process.stderr.transform(utf8.decoder).join();
       addTearDown(() async {
-        await process.stdin.close();
-        process.kill();
-        await output.cancel();
+        client.close();
         await server.close();
         await service.close();
       });
-      Future<Map<String, dynamic>> command(Map<String, Object?> value) async {
-        process.stdin.writeln(jsonEncode(value));
-        expect(
-          await output.moveNext().timeout(const Duration(seconds: 15)),
-          isTrue,
-        );
-        return jsonDecode(output.current) as Map<String, dynamic>;
-      }
+      Future<Map<String, dynamic>> command(Map<String, Object?> value) =>
+          client.execute(Map<String, dynamic>.from(value));
 
       final empty = await service.owner.createDirectory(
         'Empty child',
@@ -220,9 +206,6 @@ void main() {
         }))['value'],
         'PRIVATE-CLI-MARKER',
       );
-      await process.stdin.close();
-      expect(await process.exitCode, 0);
-      expect(await errors, isEmpty);
     },
   );
 }

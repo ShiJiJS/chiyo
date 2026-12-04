@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:info_core/info_core.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -42,7 +41,6 @@ void main() {
         runtime = await OnlineInformationRuntime.open(repository: repo);
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: 'synthetic-credential-server',
@@ -86,17 +84,13 @@ void main() {
 
       Matcher fails(String code) =>
           throwsA(isA<RemoteFailure>().having((e) => e.code, 'code', code));
-      final device = await client.request('POST', '/v1/owner/devices', {
-        'operationId': 'enroll',
-        'name': 'Synthetic agent',
-      });
       final unauthorized = HttpClient(context: trust);
       try {
         final request = await unauthorized.postUrl(
           client.address.resolve('$prefix/inputs'),
         );
         request.headers.contentType = ContentType.json;
-        request.headers.set('authorization', 'Bearer ${device['deviceToken']}');
+        request.headers.set('authorization', 'Bearer invalid-owner-token');
         request.headers.set('x-chiyo-server-id', client.serverId);
         request.write(
           jsonEncode({

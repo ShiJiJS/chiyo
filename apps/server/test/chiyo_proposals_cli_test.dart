@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
 import 'support/device_credential_fixture.dart';
@@ -40,17 +39,14 @@ void main() {
           ],
         ),
       );
-      final chat = await f.agents.first.call('/session/lifecycle', {
+      final endpointDir = Directory('${f.root.path}/endpoint');
+      await f.publishEndpoint(endpointDir, index: 0);
+      final chat = await f.agents.first.call('/session/start', {
+        'agentName': 'Trial Agent',
         'chatLabel': 'Synthetic large credential precheck',
+        'externalChatId': 'large-credential-check',
       });
-      final context = File('${f.root.path}/large-cli-chat/context.json');
-      await ChiyoContext(
-        chatId: 'large-credential-check',
-        agentName: 'Trial Agent',
-        secret: chat['sessionSecret'] as String,
-        port: f.profiles.first.address.port,
-        connection: f.profiles.first,
-      ).saveNew(context);
+      final sessionToken = chat['sessionToken'] as String;
       final source = File('${f.root.path}/large-proposal.json');
       final files = [
         for (var n = 0; n < 2; n++) File('${f.root.path}/synthetic-$n.key'),
@@ -77,7 +73,11 @@ void main() {
         }),
       );
       final result = await ChiyoCli(
-        environment: {'CHIYO_CONTEXT': context.path},
+        environment: {
+          'CHIYO_SESSION_TOKEN': sessionToken,
+          'CHIYO_CONNECTION_DIRECTORY': endpointDir.path,
+          'CHIYO_STATE_DIR': '${f.root.path}/state',
+        },
       ).run(['proposals', 'check', '--input', source.path, '--json']);
       expect(result.exitCode, 0, reason: result.render());
       expect(f.runtime.service.owner.importProposals, isEmpty);
@@ -125,17 +125,14 @@ void main() {
         ),
       );
       configure();
-      final opened = await f.agents.first.call('/session/lifecycle', {
+      final endpointDir = Directory('${f.root.path}/endpoint');
+      await f.publishEndpoint(endpointDir, index: 0);
+      final opened = await f.agents.first.call('/session/start', {
+        'agentName': 'Fresh Trial Agent',
         'chatLabel': 'Synthetic proposal recovery',
+        'externalChatId': 'proposal-recovery',
       });
-      final context = File('${f.root.path}/cli-chat/context.json');
-      await ChiyoContext(
-        chatId: 'proposal-recovery',
-        agentName: 'Fresh Trial Agent',
-        secret: opened['sessionSecret'] as String,
-        port: f.profiles.first.address.port,
-        connection: f.profiles.first,
-      ).saveNew(context);
+      final sessionToken = opened['sessionToken'] as String;
       final source = File('${f.root.path}/proposal.json');
       await source.writeAsString(
         jsonEncode({
@@ -152,7 +149,11 @@ void main() {
         }),
       );
       Future<ChiyoRunResult> call(List<String> args) => ChiyoCli(
-        environment: {'CHIYO_CONTEXT': context.path},
+        environment: {
+          'CHIYO_SESSION_TOKEN': sessionToken,
+          'CHIYO_CONNECTION_DIRECTORY': endpointDir.path,
+          'CHIYO_STATE_DIR': '${f.root.path}/state',
+        },
       ).run([...args, '--json']);
       final example = await call(['templates', 'examples', 'synthetic/note']);
       expect(example.exitCode, 0, reason: example.render());

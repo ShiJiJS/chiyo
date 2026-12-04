@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart' as core;
 import 'package:info_core/agent_server.dart';
 import 'package:info_storage/info_storage.dart';
@@ -43,49 +44,15 @@ class _Keys implements DatabaseKeyStore {
 }
 
 class _Cli {
-  _Cli(this.process)
-    : lines = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      ),
-      errors = process.stderr.transform(utf8.decoder).join();
-  final Process process;
-  final StreamIterator<String> lines;
-  final Future<String> errors;
-  static Future<_Cli> start(int port) async {
-    final project = Directory('../..').resolveSymbolicLinksSync();
-    return _Cli(
-      await Process.start(
-        '$project/.tools/flutter/bin/cache/dart-sdk/bin/dart',
-        [
-          '--packages=$project/packages/info_cli/.dart_tool/package_config.json',
-          '$project/packages/info_cli/bin/info.dart',
-          '--port',
-          '$port',
-        ],
-      ),
-    );
-  }
+  _Cli(this.client);
+  final AgentClient client;
+  static Future<_Cli> start(int port) async => _Cli(AgentClient(port));
 
-  Future<Map<String, dynamic>> call(Map<String, Object?> command) async {
-    process.stdin.writeln(jsonEncode(command));
-    await process.stdin.flush();
-    if (!await lines.moveNext().timeout(const Duration(seconds: 20))) {
-      throw StateError('Synthetic CLI exited');
-    }
-    return jsonDecode(lines.current) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> call(Map<String, Object?> command) =>
+      client.execute(Map<String, dynamic>.from(command));
 
   Future<void> close() async {
-    await process.stdin.close();
-    try {
-      expect(await process.exitCode.timeout(const Duration(seconds: 10)), 0);
-    } on TimeoutException {
-      process.kill();
-      await process.exitCode;
-      rethrow;
-    }
-    await lines.cancel();
-    expect(await errors, isEmpty);
+    client.close();
   }
 }
 

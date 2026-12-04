@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_core/agent_server.dart';
 import 'package:test/test.dart';
 import 'support/runtime_harness.dart';
 
 void main() {
   test(
-    'real CLI runs only the approved plan and EOF waits for its tree without ending the shared session',
+    'real client runs only the approved plan and strips parent tokens before child launch',
     () async {
       final folder = await Directory.systemTemp.createTemp(
         'runtime-json-tree-',
@@ -38,32 +38,18 @@ Future<void> main() async {
 }
 ''');
       final h = await RuntimeHarness.create();
-      final cli = await Process.start(
-        Platform.resolvedExecutable,
-        ['run', 'bin/info.dart', '--port', '${h.server.port}'],
-        environment: {'GITHUB_TOKEN': 'synthetic-parent-must-not-reach-child'},
-      );
-      final lines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = cli.stderr.drain<void>();
+      final client = AgentClient(h.server.port);
       addTearDown(() async {
         await release.writeAsString('release');
-        await cli.stdin.close();
-        await cli.exitCode.timeout(const Duration(seconds: 15));
-        await lines.cancel();
-        await errors;
+        await client.drainCredentialExecutions().timeout(
+          const Duration(seconds: 15),
+        );
+        client.close();
         await h.close();
         await folder.delete(recursive: true);
       });
-      Future<Map<String, dynamic>> command(Map<String, Object?> data) async {
-        cli.stdin.writeln(jsonEncode(data));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 10)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
+      Future<Map<String, dynamic>> command(Map<String, Object?> data) =>
+          client.execute(Map<String, dynamic>.from(data));
 
       expect(
         (await command({
@@ -144,15 +130,15 @@ Future<void> main() async {
         'tokenMatches': true,
         'parentTokenAbsent': true,
       });
-      await cli.stdin.close();
-      expect(
-        await cli.exitCode
-            .then((_) => true)
-            .timeout(const Duration(milliseconds: 150), onTimeout: () => false),
-        isFalse,
+      var drainDone = false;
+      final drainFuture = client.drainCredentialExecutions().then(
+        (_) => drainDone = true,
       );
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(drainDone, isFalse);
       await release.writeAsString('release');
-      expect(await cli.exitCode.timeout(const Duration(seconds: 10)), 0);
+      await drainFuture.timeout(const Duration(seconds: 10));
+      client.close();
       final execution = h.service.owner.credentialExecutions.single;
       expect(execution.state, 'exited');
       expect(execution.exitCode, 7);
@@ -166,60 +152,5 @@ Future<void> main() async {
       );
     },
     skip: !Platform.isWindows,
-  );
-  test(
-    'real JSON-lines CLI bounds and rejects each invalid byte line and continues the same session',
-    () async {
-      final service = InformationService(
-        repository: MemoryInformationRepository(),
-      );
-      final server = await AgentServer.start(service.agent, port: 0);
-      final cli = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${server.port}',
-      ]);
-      final lines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = cli.stderr.drain<void>();
-      addTearDown(() async {
-        await cli.stdin.close();
-        await cli.exitCode.timeout(const Duration(seconds: 10));
-        await lines.cancel();
-        await errors;
-        await server.close();
-        await service.close();
-      });
-      Future<Map<String, dynamic>> response() async {
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 10)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
-
-      cli.stdin.writeln('{"command":"session","chatLabel":"Transport limits"}');
-      expect((await response())['status'], 'ok');
-      cli.stdin.add([
-        ...utf8.encode('{"command":"request-use","purpose":"'),
-        ...List<int>.filled(262144, 120),
-        ...utf8.encode('"}\n'),
-      ]);
-      expect((await response())['errorCode'], 'limit_exceeded');
-      cli.stdin.add([0xff, 0x0a]);
-      expect((await response())['errorCode'], 'invalid_json');
-      cli.stdin.writeln(
-        '{"command":"run-use","command":"session","requestId":"fake"}',
-      );
-      expect((await response())['errorCode'], 'invalid_json');
-      cli.stdin.writeln('{"command":"credential-catalog"}');
-      expect((await response())['status'], 'ok');
-      cli.stdin.writeln(
-        '{"protocolVersion":1,"command":"run-use","requestId":"unknown"}',
-      );
-      expect((await response())['errorCode'], 'session_mismatch');
-    },
   );
 }

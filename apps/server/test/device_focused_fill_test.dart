@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:info_cli/agent_client.dart';
 import 'package:info_cli/device_focused_fill_host.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/automatic_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:test/test.dart';
 import 'support/device_credential_fixture.dart';
 
@@ -87,9 +87,7 @@ class Fixture {
       clock: clock,
     );
     final directory = Directory('${server.root.path}/app-private');
-    await AutomaticConnectionStore(
-      directory.path,
-    ).publish({'mode': 'server'}, server.profiles.first);
+    await server.publishEndpoint(directory, index: 0);
     final driver = Driver();
     final chat = await server.agents.first.call('/session/lifecycle', {
       'chatLabel': 'Synthetic remote password field',
@@ -240,9 +238,14 @@ void main() {
         }))['errorCode'],
         'session_unavailable',
       );
-      await AutomaticConnectionStore(
-        f.directory.path,
-      ).publish({'mode': 'local'}, null);
+      await AppEndpointStore(f.directory.path).publish(
+        AppEndpoint(
+          port: 47125,
+          pid: pid,
+          token: '${'Z' * 22}.${'Y' * 43}',
+          libraryId: 'different-local-library-1234',
+        ),
+      );
       expect(
         (await f.client.execute({'command': 'capabilities'}))['capabilities'],
         isNot(contains('credential-focused-fill.v1')),
@@ -315,7 +318,7 @@ void main() {
       () async {
         var now = DateTime.utc(2026, 11, 12);
         final f = await Fixture.create(
-          loseFirstPath: '/v1/agent/credential-use/device/fill/$point',
+          loseFirstPath: '/v1/owner/agent/credential-use/device/fill/$point',
           clock: () => now,
         );
         await f.start();

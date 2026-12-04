@@ -63,7 +63,7 @@ void main() {
       await File('$toolRoot/manifest.json').writeAsString(
         jsonEncode({'format': 1, 'platform': 'macos-arm64', 'tools': tools}),
       );
-      final direct = MacBundledTools(executable: '${root.path}/cli/info-codex');
+      final direct = MacBundledTools(executable: '${root.path}/cli/chiyo');
       expect((await direct.read()).take(2).every((t) => t.available), true);
       final reference = await direct.sourceReference();
       expect(reference!['sourceCommit'], 'a' * 40);
@@ -71,8 +71,8 @@ void main() {
         '${root.path}/prepared/cli',
       ).create(recursive: true);
       final binary = await File(
-        '${root.path}/cli/info-codex',
-      ).copy('${prepared.path}/info-codex');
+        '${root.path}/cli/chiyo',
+      ).copy('${prepared.path}/chiyo');
       final metadata = File('${prepared.path}/${MacBundledTools.sourceFile}');
       await metadata.writeAsString(jsonEncode(reference));
       final probe = MacBundledTools(executable: binary.path);

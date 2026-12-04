@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
 import 'support/runtime_harness.dart';
@@ -82,7 +83,6 @@ void main() {
     () async {
       final root = await Directory.systemTemp.createTemp('reuse-json-lines-');
       final h = await RuntimeHarness.create(enableReusableCredentialUse: true);
-      final compiled = Platform.environment['D6_COMPILED_CLI'];
       for (final name in ['api', 'repo']) {
         await File('${root.path}/$name').writeAsString('''
 import 'dart:io';
@@ -95,20 +95,9 @@ void main() {
 }
 ''');
       }
-      final cli = await Process.start(compiled ?? Platform.resolvedExecutable, [
-        if (compiled == null) ...['run', 'bin/info.dart'],
-        '--port',
-        '${h.server.port}',
-      ]);
-      final lines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = cli.stderr.drain<void>();
+      final client = AgentClient(h.server.port);
       addTearDown(() async {
-        await cli.stdin.close();
-        await cli.exitCode.timeout(const Duration(seconds: 15));
-        await lines.cancel();
-        await errors;
+        client.close();
         await h.close();
         await removeFixture(root);
       });
@@ -130,12 +119,7 @@ void main() {
       }
 
       Future<Map<String, dynamic>> command(Map<String, Object?> input) async {
-        cli.stdin.writeln(jsonEncode(input));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 10)),
-          isTrue,
-        );
-        final result = jsonDecode(lines.current) as Map<String, dynamic>;
+        final result = await client.execute(Map<String, dynamic>.from(input));
         responses.add(result);
         return result;
       }

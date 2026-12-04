@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/protocol_json.dart';
 import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 import 'private_device_state.dart';
 
@@ -41,7 +42,7 @@ final class DeviceFocusedFillClient {
     String? session,
     Map<String, dynamic> input,
   ) async {
-    if (!_commands.contains(input['command']) || profile.isLocal) {
+    if (!_commands.contains(input['command'])) {
       return _failure('unsupported_capability');
     }
     var submitted = false;
@@ -288,12 +289,10 @@ final class DeviceFocusedFillHost {
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
       throw const FormatException();
     }
-    final current = await AutomaticConnectionStore(directory.path).agentFile();
-    if (current != null) {
-      final profile = await AgentConnectionProfile.read(current);
-      if (!profile.isLocal &&
-          profile.serverId == serverId &&
-          _profileHash(profile) == hash) {
+    final endpoint = await AppEndpointStore(directory.path).read();
+    if (endpoint != null) {
+      final profile = endpoint.toLocalProfile();
+      if (profile.serverId == serverId && _profileHash(profile) == hash) {
         return profile;
       }
     }
@@ -314,9 +313,9 @@ final class DeviceFocusedFillHost {
     try {
       final support = await connection.call('/capabilities', {});
       _requireOk(support);
-      if (!(support['capabilities'] as List? ?? []).contains(
-        'credential-device-focused-fill.v1',
-      )) {
+      final caps = support['capabilities'] as List? ?? const [];
+      if (!caps.contains('credential-device-focused-fill.v1') &&
+          !caps.contains('credential-focused-fill.v1')) {
         throw const CredentialUseFailure('unsupported_capability');
       }
       if (command == 'capabilities') {

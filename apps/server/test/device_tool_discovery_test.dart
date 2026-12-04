@@ -21,15 +21,17 @@ void main() {
         capabilities['capabilities'],
         contains('credential-device-execution.v1'),
       );
-      if (Platform.isMacOS) {
+      if (Platform.isMacOS || Platform.isWindows) {
         expect(capabilities['credentialToolScope'], 'current_device');
         expect(capabilities['capabilities'], contains('credential-tools.v1'));
         final tools = capabilities['credentialTools'] as List;
         expect(tools, hasLength(3));
-        final ssh = tools.cast<Map>().singleWhere(
-          (t) => t['receiver'] == 'ssh_identity',
-        );
-        expect(ssh['executable'], '/usr/bin/ssh');
+        if (Platform.isMacOS) {
+          final ssh = tools.cast<Map>().singleWhere(
+            (t) => t['receiver'] == 'ssh_identity',
+          );
+          expect(ssh['executable'], '/usr/bin/ssh');
+        }
         expect(jsonEncode(tools), isNot(contains(f.root.path)));
       } else {
         expect(capabilities.containsKey('credentialTools'), false);

@@ -250,6 +250,28 @@ final class AgentConnection {
             if (failure != null)
               return Map<String, dynamic>.from(failure.toJson());
           }
+          if (path.startsWith('/credential-use/') &&
+              (response.statusCode == 400 || response.statusCode == 403) &&
+              const {1, 2, 3}.contains(result['protocolVersion']) &&
+              result['status'] is String &&
+              !const {'ok', 'ended'}.contains(result['status']) &&
+              result['errorCode'] is String &&
+              result['retryable'] is bool) {
+            return <String, dynamic>{
+              'protocolVersion': result['protocolVersion'],
+              'status': result['status'],
+              'errorCode': result['errorCode'],
+              'retryable': result['retryable'],
+              if (result['attemptConsumed'] is bool)
+                'attemptConsumed': result['attemptConsumed'],
+              if (result['operationClaimed'] is bool)
+                'operationClaimed': result['operationClaimed'],
+              if (result['executionId'] is String)
+                'executionId': result['executionId'],
+              if (result['fieldPath'] is String)
+                'fieldPath': result['fieldPath'],
+            };
+          }
           final code = result['error'] ?? result['status'];
           return <String, dynamic>{
             'status': code is String && !const {'ok', 'ended'}.contains(code)

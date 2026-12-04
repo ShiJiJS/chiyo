@@ -1,11 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:info_cli/private_device_state.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/owner_client.dart';
 import 'package:info_workspace/settings_transport.dart';
@@ -19,7 +17,6 @@ import '../../apps/desktop/lib/workspace/workspace_source.dart';
 Future<void> main(List<String> args) async {
   OwnerClient? client;
   RemoteWorkspaceSettings? settings;
-  AgentConnection? connection;
   try {
     if (!Platform.isWindows ||
         args.length != 2 ||
@@ -113,47 +110,16 @@ Future<void> main(List<String> args) async {
       }
     }
 
-    final agentFile = File('${directory.path}/agent-connection.json');
-    if (await FileSystemEntity.type(agentFile.path, followLinks: false) ==
-        FileSystemEntityType.notFound) {
-      if (args[0] != '--initialize')
-        throw StateError('Missing original Agent profile');
-      final intentFile = File('${directory.path}/device-registration.json');
-      var intent = await readPrivateDeviceState(intentFile);
-      if (intent == null) {
-        intent = {
-          'operationId':
-              'windows-${List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join()}',
-          'name': 'Windows ${Platform.localHostname}',
-        };
-        await writePrivateDeviceState(intentFile, intent);
-      }
-      final device = await client.request('POST', '/v1/owner/devices', intent);
-      await AgentConnectionProfile(
-        address: client.address,
-        deviceToken: device['deviceToken'] as String,
-        serverId: client.serverId,
-        certificate: profile.certificate,
-      ).saveIn(directory);
-    }
-    final agent = await AgentConnectionProfile.read(agentFile);
-    if (agent.serverId != profile.serverId ||
-        agent.deviceToken == profile.token) {
-      throw StateError('Device binding mismatch');
-    }
-    connection = AgentConnection(agent);
-    if ((await connection.call('/capabilities', {}))['status'] != 'ok') {
-      throw StateError('Agent capabilities unavailable');
+    if ((await client.forwardAgent('/capabilities', {}))['status'] != 'ok') {
+      throw StateError('Agent forward capabilities unavailable');
     }
     print(
       jsonEncode({
         'ownerProfileReopened': true,
-        'agentProfileReopened': true,
-        'separateDeviceIdentity': true,
+        'agentForwardAvailable': true,
         'settingsReopened': true,
         'nasAuthenticated': true,
         'informationCount': records.length,
-        'agentCapabilitiesAvailable': true,
         if (args[0] == '--verify-failures') 'settingsFailureChecksPassed': true,
       }),
     );
@@ -163,7 +129,6 @@ Future<void> main(List<String> args) async {
     );
     exitCode = 1;
   } finally {
-    connection?.close();
     await settings?.dispose();
     client?.close();
   }

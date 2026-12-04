@@ -1,9 +1,7 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:info_desktop/main.dart' as app;
@@ -75,38 +73,10 @@ void main() {
       expect(item.fields.last.kind, FieldKind.textNote);
       expect(item.directoryId, owner.directories.last.id);
       final original = item.fields.first.id, note = item.fields.last.id;
-      const dart = String.fromEnvironment(
-        'DART_EXECUTABLE',
-        defaultValue: 'dart',
-      );
-      const cliDirectory = String.fromEnvironment(
-        'CLI_DIRECTORY',
-        defaultValue: '../../packages/info_cli',
-      );
-      final cli = await Process.start(dart, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${fixture.port}',
-      ], workingDirectory: cliDirectory);
-      final lines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = cli.stderr.transform(utf8.decoder).join();
-      addTearDown(() async {
-        await cli.stdin.close();
-        cli.kill();
-        await cli.exitCode.timeout(const Duration(seconds: 10));
-        await lines.cancel();
-      });
-      Future<Map<String, dynamic>> command(Map<String, Object?> data) async {
-        cli.stdin.writeln(jsonEncode(data));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 15)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
+      final client = AgentClient(fixture.port);
+      addTearDown(client.close);
+      Future<Map<String, dynamic>> command(Map<String, Object?> data) =>
+          client.execute(Map<String, dynamic>.from(data));
 
       await command({
         'command': 'session',
@@ -193,9 +163,7 @@ void main() {
       expect((await read(note, requestId))['value'], 'controlled note');
       expect(owner.importProposals, isEmpty);
       expect(owner.updateProposals, isEmpty);
-      await cli.stdin.close();
-      expect(await cli.exitCode.timeout(const Duration(seconds: 10)), 0);
-      expect(await errors, isEmpty);
+      client.close();
       await tester.pumpWidget(const SizedBox());
       await fixture.bootstrap.runtime!.stop();
       final reopened = await EncryptedInformationRepository.open(

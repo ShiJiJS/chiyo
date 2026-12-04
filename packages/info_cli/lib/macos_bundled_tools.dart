@@ -74,13 +74,7 @@ class MacBundledTools {
         return null;
       }
       final name = binary.uri.pathSegments.last;
-      if (!const {
-        'chiyo',
-        'info',
-        'info-codex',
-        'info-codex-hook',
-        'info-runtime-worker',
-      }.contains(name)) {
+      if (!const {'chiyo', 'info-runtime-worker'}.contains(name)) {
         return null;
       }
       final matching = File('${observed.directory}/cli/$name');

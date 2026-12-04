@@ -1,6 +1,6 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:test/test.dart';
@@ -11,32 +11,17 @@ void main() {
     () async {
       final core = InformationService.fictional();
       final server = await AgentServer.start(core.agent, port: 0);
-      final process = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${server.port}',
-      ]);
-      final lines = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      final agentClient = AgentClient(
+        server.port,
+        externalChatId: 'synthetic-revisions-cli-test',
       );
-      final errors = process.stderr.transform(utf8.decoder).join();
       addTearDown(() async {
-        await process.stdin.close();
-        process.kill();
-        await lines.cancel();
+        agentClient.close();
         await server.close();
         await core.close();
-        expect(await errors, isEmpty);
       });
-      Future<Map<String, dynamic>> command(Map<String, dynamic> input) async {
-        process.stdin.writeln(jsonEncode(input));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 15)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
+      Future<Map<String, dynamic>> command(Map<String, dynamic> input) =>
+          agentClient.execute(input);
 
       await command({
         'command': 'session',

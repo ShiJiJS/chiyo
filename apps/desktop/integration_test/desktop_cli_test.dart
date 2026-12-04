@@ -1,10 +1,7 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:info_desktop/main.dart' as app;
@@ -36,38 +33,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('theme-green')));
       await tester.pumpAndSettle();
       expect(fixture.service.owner.colorTheme, DesktopColorTheme.green);
-      const dart = String.fromEnvironment(
-        'DART_EXECUTABLE',
-        defaultValue: 'dart',
-      );
-      const directory = String.fromEnvironment(
-        'CLI_DIRECTORY',
-        defaultValue: '../../packages/info_cli',
-      );
-      final cli = await Process.start(dart, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${fixture.port}',
-      ], workingDirectory: directory);
-      final lines = StreamIterator(
-        cli.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final errors = cli.stderr.transform(utf8.decoder).join();
-      addTearDown(() async {
-        await cli.stdin.close();
-        cli.kill();
-        await cli.exitCode.timeout(const Duration(seconds: 10));
-        await lines.cancel();
-      });
-      Future<Map<String, dynamic>> command(Map<String, dynamic> command) async {
-        cli.stdin.writeln(jsonEncode(command));
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 15)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
+      final client = AgentClient(fixture.port);
+      addTearDown(client.close);
+      Future<Map<String, dynamic>> command(Map<String, dynamic> command) =>
+          client.execute(command);
 
       final catalog = await command({'command': 'catalog'});
       expect(catalog['status'], 'ok');
@@ -216,9 +185,7 @@ void main() {
       expect(find.text('本次未改动分类或标签。'), findsOneWidget);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
-      await cli.stdin.close();
-      expect(await cli.exitCode.timeout(const Duration(seconds: 10)), 0);
-      expect(await errors, isEmpty);
+      client.close();
       await tester.pumpWidget(const SizedBox());
       await fixture.bootstrap.runtime!.stop();
       final reopened = await EncryptedInformationRepository.open(

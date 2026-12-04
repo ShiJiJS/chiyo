@@ -91,35 +91,24 @@ def main():
         if connection.name != state['profileName'] or connection.parent.name != 'profiles':
             parser.error('Default or unrelated App profile refused')
         identity = json.loads((connection / 'local-library.json').read_text())
-        active = connection / 'active.json'
-        if active.exists():
-            pointer = json.loads(active.read_text())
-            if (set(pointer) != {'version', 'generation'} or pointer['version'] != 1 or
-                    not re.fullmatch(r'[0-9a-f]{32}', pointer.get('generation', ''))):
-                parser.error('Invalid synthetic profile generation')
-            agent = connection / 'connections' / pointer['generation'] / 'agent/agent-connection.json'
-        else:
-            agent = connection / 'agent-connection.json'
-        profile = json.loads(agent.read_text())
-        address = urlparse(profile.get('address', ''))
-        if (profile.get('role') != 'local-agent' or address.scheme != 'http' or address.hostname != '127.0.0.1'
-                or profile.get('serverId') != 'local-' + identity.get('libraryId', '')):
-            parser.error('Expected the named synthetic local library')
+        endpoint = connection / 'app-endpoint.json'
+        if not endpoint.is_file():
+            parser.error('Expected running local App endpoint file: ' + str(endpoint))
         if state.get('requestAttempted'):
             parser.error('Request already attempted; query its stable operation instead of creating another')
         state.update(cli=str(cli), cliSHA256=digest(cli), appId=args.app_id, connectionDirectory=str(connection),
-                     agentConnectionFile=str(agent), libraryId=identity['libraryId'])
+                     appEndpointFile=str(endpoint), libraryId=identity['libraryId'])
         write(out / 'qa.json', state)
     cli = Path(state['cli'])
     if digest(cli) != state['cliSHA256']:
         raise RuntimeError('CLI changed since request preparation')
     connection = Path(state['connectionDirectory'])
     env = {k: v for k, v in os.environ.items() if k not in
-           ['CHIYO_CONTEXT', 'CHIYO_CHAT_ID', 'CODEX_THREAD_ID', 'CHIYO_CONNECTION_DIRECTORY']}
+           ['CHIYO_SESSION_TOKEN', 'CHIYO_CHAT_ID', 'CHIYO_CONNECTION_DIRECTORY']}
     env['CHIYO_CONNECTION_DIRECTORY'] = str(connection)
-    context = out / 'chat/context.json'
-    if context.exists():
-        env['CHIYO_CONTEXT'] = str(context)
+    token_file = out / 'chat/session.token'
+    if token_file.exists():
+        env['CHIYO_SESSION_TOKEN'] = token_file.read_text().strip()
 
     def call(name, words):
         p = subprocess.run([str(cli), *words, '--json'], env=env, capture_output=True, timeout=30)
@@ -138,10 +127,14 @@ def main():
 
     if args.stage == 'request':
         (out / 'chat').mkdir(mode=0o700, exist_ok=False)
-        successful('chat', ['chat', 'start', '--agent', 'Synthetic Native QA', '--id', 'native-qa-' + state['nonce'],
-                            '--label', 'Synthetic native product acceptance', '--context-out', str(context),
-                            '--connection', state['agentConnectionFile']])
-        env['CHIYO_CONTEXT'] = str(context)
+        chat = successful('chat', ['chat', 'start', '--agent', 'Synthetic Native QA', '--id', 'native-qa-' + state['nonce'],
+                                   '--label', 'Synthetic native product acceptance'])
+        session_token = chat.get('sessionToken', '')
+        if not session_token:
+            raise RuntimeError('Expected sessionToken from chat start')
+        token_file.write_text(session_token + '\n')
+        token_file.chmod(0o600)
+        env['CHIYO_SESSION_TOKEN'] = session_token
         doctor = successful('doctor', ['doctor'])
         if doctor.get('fill', {}).get('native', {}).get('available') is not True:
             raise RuntimeError('Product Launcher/native capability is not ready')

@@ -1,69 +1,13 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'package:info_core/info_core.dart';
+import 'package:info_cli/chiyo_cli.dart';
 import 'package:info_core/agent_server.dart';
+import 'package:info_core/info_core.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:test/test.dart';
-import 'package:info_cli/codex_association.dart';
 
 void main() {
   test(
-    'Codex private association is adapter context, never a catalog field or output',
-    () async {
-      final service = InformationService(
-        repository: MemoryInformationRepository(),
-      );
-      final c = await service.owner.createStringCredential(
-        name: 'Synthetic public token',
-        publicPurpose: 'API',
-        secret: 'FICTIONAL-CODEX-SECRET',
-      );
-      await service.owner.updateCredentialMetadata(
-        c.id,
-        c.revision,
-        name: c.name,
-        publicPurpose: c.publicPurpose,
-        privateNote: 'private',
-        suggestedBinding: c.suggestedBinding,
-        discoverable: true,
-      );
-      final server = await AgentServer.start(service.agent, port: 0);
-      final root = await Directory.systemTemp.createTemp('credential-codex-');
-      addTearDown(() async {
-        await server.close();
-        await service.close();
-        await root.delete(recursive: true);
-      });
-      final session = service.agent.openSession('Synthetic Codex');
-      final reference = await CodexAssociation(
-        'synthetic-credential-chat',
-        server.port,
-        session,
-      ).save(root);
-      final process = await Process.start(
-        Platform.resolvedExecutable,
-        ['run', 'bin/codex_info.dart'],
-        environment: {'CODEX_THREAD_ID': 'synthetic-credential-chat'},
-      );
-      final output = process.stdout.transform(utf8.decoder).join();
-      final errors = process.stderr.transform(utf8.decoder).join();
-      process.stdin.write(
-        jsonEncode({'association': reference, 'command': 'credential-catalog'}),
-      );
-      await process.stdin.close();
-      expect(await process.exitCode, 0);
-      expect(await errors, isEmpty);
-      final text = await output;
-      final result = jsonDecode(text) as Map<String, dynamic>;
-      expect(result['status'], 'ok');
-      expect((result['credentials'] as List).single['credentialId'], c.id);
-      expect(text, isNot(contains(reference)));
-      expect(text, isNot(contains(session)));
-      expect(text, isNot(contains('FICTIONAL-')));
-    },
-  );
-  test(
-    'real CLI discovers only opted-in metadata and rejects duplicate/unknown properties',
+    'chiyo CLI discovers only opted-in credential metadata and keeps secrets and notes hidden',
     () async {
       final service = InformationService(
         repository: MemoryInformationRepository(),
@@ -90,53 +34,64 @@ void main() {
         fileName: 'private.key',
         bytes: [1, 2, 3],
       );
-      final server = await AgentServer.start(service.agent, port: 0);
-      final process = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        'bin/info.dart',
-        '--port',
-        '${server.port}',
-      ]);
-      final lines = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      const token =
+          'AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+      const library = 'synthetic-catalog-library';
+      final server = await AgentServer.start(
+        service.agent,
+        port: 0,
+        connectionToken: token,
+        libraryId: library,
       );
-      final errors = process.stderr.transform(utf8.decoder).join();
+      final root = await Directory.systemTemp.createTemp('credential-cli-');
       addTearDown(() async {
-        await process.stdin.close();
-        process.kill();
-        await lines.cancel();
         await server.close();
         await service.close();
+        await root.delete(recursive: true);
       });
-      Future<Map<String, dynamic>> command(String input) async {
-        process.stdin.writeln(input);
-        expect(
-          await lines.moveNext().timeout(const Duration(seconds: 20)),
-          isTrue,
-        );
-        return jsonDecode(lines.current) as Map<String, dynamic>;
-      }
-
-      final page = await command('{"command":"credential-catalog","limit":1}');
-      expect(page['status'], 'ok');
-      expect((page['credentials'] as List).single['credentialId'], c.id);
-      expect(page['protocolVersion'], 1);
-      expect(jsonEncode(page), isNot(contains('FICTIONAL-')));
-      expect(jsonEncode(page), isNot(contains('PRIVATE-NOTE')));
-      expect(jsonEncode(page), isNot(contains('private.key')));
-      for (final input in [
-        '{"command":"credential-catalog","limit":1,"limit":2}',
-        '{"command":"credential-catalog","command":"catalog"}',
-        '{"command":"credential-catalog","extra":true}',
-        '{"command":"credential-catalog","limit":1.0}',
+      await AppEndpointStore('${root.path}/endpoint').publish(
+        AppEndpoint(
+          port: server.port,
+          pid: pid,
+          token: token,
+          libraryId: library,
+        ),
+      );
+      final env = {
+        'CHIYO_CONNECTION_DIRECTORY': '${root.path}/endpoint',
+        'CHIYO_STATE_DIR': '${root.path}/state',
+      };
+      final opened = await ChiyoCli(environment: env).run([
+        'chat',
+        'start',
+        '--agent',
+        'Catalog Agent',
+        '--label',
+        'Catalog discovery',
+        '--json',
+      ]);
+      expect(opened.exitCode, 0, reason: opened.render());
+      final sessionToken =
+          (opened.output['data'] as Map)['sessionToken'] as String;
+      final page = await ChiyoCli(
+        environment: {...env, 'CHIYO_SESSION_TOKEN': sessionToken},
+      ).run(['credentials', 'list', '--limit', '1', '--json']);
+      expect(page.exitCode, 0, reason: page.render());
+      final rows = (page.output['data'] as Map)['credentials'] as List;
+      expect(rows.single['credentialId'], c.id);
+      for (final hidden in [
+        token,
+        sessionToken,
+        'FICTIONAL-SECRET-731',
+        'PRIVATE-NOTE-731',
+        'private.key',
       ]) {
-        final result = await command(input);
-        expect(result['status'], 'invalid_request');
-        expect(result['protocolVersion'], 1);
+        expect(page.render(), isNot(contains(hidden)));
       }
-      await process.stdin.close();
-      expect(await process.exitCode, 0);
-      expect(await errors, isEmpty);
+      final badLimit = await ChiyoCli(
+        environment: {...env, 'CHIYO_SESSION_TOKEN': sessionToken},
+      ).run(['credentials', 'list', '--limit', '0', '--json']);
+      expect(badLimit.exitCode, 2);
     },
   );
 }

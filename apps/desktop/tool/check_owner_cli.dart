@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart' as core;
 import 'package:info_storage/info_storage.dart';
 import 'package:info_desktop/desktop_bootstrap.dart';
@@ -64,39 +65,17 @@ class _Proxy {
 }
 
 class _Cli {
-  _Cli(this.process) {
-    lines = StreamIterator(
-      process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-    );
-    errors = process.stderr.transform(utf8.decoder).join();
-  }
-  final Process process;
-  late final StreamIterator<String> lines;
-  late final Future<String> errors;
+  _Cli(this.client);
+  final AgentClient client;
   Future<Map<String, dynamic>> command(Map<String, Object?> value) async {
-    process.stdin.writeln(jsonEncode(value));
-    await process.stdin.flush();
-    expect(await lines.moveNext().timeout(const Duration(seconds: 15)), isTrue);
-    final result = jsonDecode(lines.current) as Map<String, dynamic>;
+    final result = await client.execute(Map<String, dynamic>.from(value));
     expect(result.containsKey('token'), isFalse);
     expect(result.containsKey('sessionSecret'), isFalse);
     expect(result.containsKey('endCapability'), isFalse);
     return result;
   }
 
-  Future<void> close() async {
-    await process.stdin.close();
-    try {
-      expect(await process.exitCode.timeout(const Duration(seconds: 10)), 0);
-    } on TimeoutException {
-      process.kill();
-      await process.exitCode;
-      rethrow;
-    } finally {
-      await lines.cancel();
-    }
-    expect(await errors, isEmpty);
-  }
+  Future<void> close() async => client.close();
 }
 
 class _LostReply extends OwnerWorkspaceApprovals {
@@ -115,32 +94,6 @@ class _LostReply extends OwnerWorkspaceApprovals {
     }
     return receipt;
   }
-}
-
-Future<Map<String, dynamic>> _oneShot(
-  String binary,
-  Map<String, Object?> input, {
-  List<String> arguments = const [],
-  Map<String, String>? environment,
-}) async {
-  final process = await Process.start(
-    binary,
-    arguments,
-    environment: environment,
-  );
-  final output = process.stdout.transform(utf8.decoder).join();
-  final errors = process.stderr.transform(utf8.decoder).join();
-  process.stdin.write(jsonEncode(input));
-  await process.stdin.close();
-  try {
-    expect(await process.exitCode.timeout(const Duration(seconds: 20)), 0);
-  } on TimeoutException {
-    process.kill();
-    await process.exitCode;
-    rethrow;
-  }
-  expect(await errors, isEmpty);
-  return jsonDecode(await output) as Map<String, dynamic>;
 }
 
 void main() {
@@ -194,12 +147,7 @@ void main() {
           : jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
       var stopped = false;
       Future<_Cli> cli() async {
-        final c = _Cli(
-          await Process.start('${tools.path}/info', [
-            '--port',
-            '${proxy.server.port}',
-          ]),
-        );
+        final c = _Cli(AgentClient(proxy.server.port));
         clients.add(c);
         return c;
       }
@@ -505,37 +453,18 @@ void main() {
             WorkspaceApprovalAction.deny,
           );
           checks.add('lost-request-reply-found-without-resubmission');
-          final hooks = Directory('${root.path}/synthetic-hook-state');
-          final started = await _oneShot(
-            '${tools.path}/info-codex-hook',
-            {
-              'hook_event_name': 'SessionStart',
-              'source': 'startup',
-              'session_id': 'm03-synthetic-chat',
-            },
-            arguments: [
-              '--port',
-              '${proxy.server.port}',
-              '--state-root',
-              hooks.path,
-            ],
+          final helpResult = await Process.run('${tools.path}/chiyo', [
+            '--help',
+          ]);
+          expect(helpResult.exitCode, 0);
+          final lifecycleClient = AgentClient(proxy.server.port);
+          clients.add(_Cli(lifecycleClient));
+          final started = await lifecycleClient.openLifecycleSession(
+            'm03-synthetic-chat',
           );
-          final context =
-              jsonDecode(
-                    started['hookSpecificOutput']['additionalContext']
-                        as String,
-                  )
-                  as Map<String, dynamic>;
-          final association = context['association'] as String;
-          Future<Map<String, dynamic>> adapter(
-            Map<String, Object?> command, {
-            String chat = 'm03-synthetic-chat',
-          }) => _oneShot(
-            '${tools.path}/info-codex',
-            {'association': association, ...command},
-            environment: {'CODEX_THREAD_ID': chat},
-          );
-          final hookRequest = await adapter({
+          expect(started['status'], 'ok');
+          final lifecycleEnd = lifecycleClient.endCapability!;
+          final hookRequest = await lifecycleClient.execute({
             'command': 'request',
             'operationId': 'hook-read',
             'purpose': 'synthetic lifecycle',
@@ -549,34 +478,24 @@ void main() {
             select: state['host'] as String,
           );
           expect(
-            (await adapter(read(hookId, state['host'] as String)))['value'],
+            (await lifecycleClient.execute(
+              read(hookId, state['host'] as String),
+            ))['value'],
             'CORRECTED-HOST',
           );
+          final ended = await lifecycleClient.endLifecycleSession(lifecycleEnd);
+          expect(ended['status'], 'ended');
           expect(
-            (await adapter(
+            (await lifecycleClient.execute(
               read(hookId, state['host'] as String),
-              chat: 'unrelated-synthetic-chat',
             ))['status'],
-            'association_unavailable',
-          );
-          final ended = await _oneShot(
-            '${tools.path}/info-codex-hook',
-            {
-              'hook_event_name': 'SessionEnd',
-              'session_id': 'm03-synthetic-chat',
-            },
-            arguments: ['--state-root', hooks.path],
-          );
-          expect(ended['systemMessage'], contains('ended'));
-          expect(
-            (await adapter(read(hookId, state['host'] as String)))['status'],
             'unauthorized',
           );
           expect(
             (await source.grantHistory.read('request:$hookId')).summary.state,
             WorkspaceGrantState.sessionEnded,
           );
-          checks.add('synthetic-hook-end-invalidates-one-shot-client');
+          checks.add('synthetic-session-end-invalidates-client');
           final openRequest = await request('closing');
           await decide(openRequest, WorkspaceApprovalAction.approve);
           expect(
@@ -617,7 +536,6 @@ void main() {
             'phase': phase,
             'passed': true,
             'pid': pid,
-            'clientPids': clients.map((c) => c.process.pid).toList(),
             'checks': checks,
           }),
         );

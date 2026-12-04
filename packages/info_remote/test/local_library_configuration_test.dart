@@ -47,11 +47,7 @@ void main() {
         ).toPrivateJson(),
         profile.toPrivateJson(),
       );
-      await first.publish(profile);
-      final found = await discoverAgentConnection(
-        environment: {'CHIYO_CONNECTION_DIRECTORY': first.directory},
-      );
-      expect((await AgentConnectionProfile.read(found!)).isLocal, true);
+      await first.publishOwnerMode();
       expect(
         (await AutomaticConnectionStore(
           first.directory,
@@ -80,7 +76,6 @@ void main() {
           throwsFormatException,
         );
       }
-      await expectLater(second.publish(profile), throwsA(isA<RemoteFailure>()));
       await File('${first.directory}/local-library.json').delete();
       await Directory(first.libraryDirectory).create();
       await File(

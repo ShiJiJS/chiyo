@@ -1,16 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:info_remote/automatic_connection.dart';
-import 'package:info_remote/agent_connection.dart';
+
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/local_library_configuration.dart';
 import 'package:info_remote/owner_client.dart';
+
 import 'workspace/workspace_source.dart';
 
-/// The server owns its live requests and decisions. A local content replica
-/// cannot stand in for that inbox. This connection never copies approvals or
-/// retries mutations, and never falls back to the local owner on failure.
+/// The server owns its live requests and decisions in Server Sync mode.
+/// The Desktop App acts as the local hub and forwards Agent protocol requests
+/// through this authenticated Owner connection so cross-device approvals stay
+/// intact without exposing server credentials or device tokens to the CLI.
 final class ServerRequestConnection implements OwnerTransport {
   ServerRequestConnection({
     required this.profile,
@@ -43,27 +44,12 @@ final class ServerRequestConnection implements OwnerTransport {
                 withTrustedRoots: false,
               )..setTrustedCertificatesBytes(utf8.encode(profile.certificate))),
       );
-      try {
-        if (_closed) throw const RemoteFailure('connection_closed');
-        // Keep the owner selection on this persistent local replica, while new
-        // Agent chats target the server whose requests this mode displays.
-        final connections = AutomaticConnectionStore(configuration.directory);
-        await connections.connect(client, {
-          ...profile.toJson(),
-          'mode': 'local',
-          'libraryId': configuration.libraryId,
-        });
-        if (_closed) throw const RemoteFailure('connection_closed');
-        final current = await connections.agentFile();
-        await (await AgentConnectionProfile.read(
-          current!,
-        )).saveIn(Directory(configuration.directory));
-        _client = client;
-        return client;
-      } catch (_) {
+      if (_closed) {
         client.close();
-        rethrow;
+        throw const RemoteFailure('connection_closed');
       }
+      _client = client;
+      return client;
     })().whenComplete(() => _opening = null);
   }
 
@@ -88,6 +74,25 @@ final class ServerRequestConnection implements OwnerTransport {
       if (!_closed) changed();
     } finally {
       _polling = false;
+    }
+  }
+
+  /// Forwards an Agent protocol call from the local App loopback hub to the
+  /// synced server's Owner-authenticated `/v1/owner/agent/*` endpoint.
+  Future<Map<String, Object?>> forwardAgent(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    if (_closed) return {'status': 'service_unavailable'};
+    try {
+      final client = await _connect();
+      return await client.forwardAgent(
+        path,
+        body,
+        deviceId: 'app-${configuration.libraryId}',
+      );
+    } on Object {
+      return {'status': 'service_unavailable'};
     }
   }
 

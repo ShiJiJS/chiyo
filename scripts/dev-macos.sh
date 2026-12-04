@@ -27,7 +27,7 @@ Usage: ./scripts/dev-macos.sh <command> [arguments]
   preview-check [--library] Run the sandboxed native Zhiyu UI integration check
   preview-profile-check <new-dir> [--runs 1..3] [--library] Check AOT, then restore preview
   preview-lifecycle <new-dir> Check native close/quit and restore the UI preview
-  bundle <dir>  Compile CLI/hook installation materials into a NEW directory
+  bundle <dir>  Compile chiyo CLI, worker and generic skill into a NEW directory
   flutter ...   Run the project Flutter SDK in your current working directory
   dart ...      Run the bundled Dart SDK in your current working directory
 EOF
@@ -209,8 +209,12 @@ case "$command_name" in
       /*) bundle_destination="$1" ;;
       *) bundle_destination="$PWD/$1" ;;
     esac
+    mkdir -p "$bundle_destination"
     cd "$project_root/packages/info_cli"
-    dart run tool/prepare_codex.dart "$bundle_destination"
+    dart compile exe bin/chiyo.dart -o "$bundle_destination/chiyo"
+    dart compile exe bin/runtime_worker.dart -o "$bundle_destination/info-runtime-worker"
+    rm -rf "$bundle_destination/template"
+    cp -R "$project_root/integrations/skills/agent-info-access" "$bundle_destination/template"
     ;;
   flutter|dart)
     require_sdk

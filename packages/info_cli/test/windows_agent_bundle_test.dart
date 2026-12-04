@@ -85,7 +85,7 @@ void main() {
   );
 
   test(
-    'legacy binaries cannot substitute for a missing chiyo command',
+    'removing chiyo.exe even when updating manifest rejects the package',
     () async {
       expect((await probe.read()).verified, isTrue);
       await file('cli/chiyo.exe').delete();
@@ -93,8 +93,6 @@ void main() {
         (row) => (row as Map)['path'] == 'cli/chiyo.exe',
       );
       await writeManifest();
-      expect(await file('cli/info.exe').exists(), isTrue);
-      expect(await file('cli/info-codex.exe').exists(), isTrue);
       expect((await probe.read()).status, 'bundle_invalid');
     },
   );
@@ -109,7 +107,7 @@ void main() {
         'app/data/app.so',
       ).writeAsString('synthetic application asset');
       expect((await probe.read(rehash: true)).verified, isTrue);
-      await file('cli/info-codex-hook.exe').delete();
+      await file('cli/info-runtime-worker.exe').delete();
       expect((await probe.read()).status, 'bundle_invalid');
     },
   );

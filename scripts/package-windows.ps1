@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$FlutterBin,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [switch]$Offline,
@@ -110,7 +110,7 @@ try {
     New-Item -ItemType Directory -Path $cli | Out-Null
     Push-Location 'packages/info_cli'
     try {
-        foreach ($entry in @(@('chiyo', 'chiyo'), @('info', 'info'), @('runtime_worker', 'info-runtime-worker'), @('codex_info', 'info-codex'), @('codex_hook', 'info-codex-hook'), @('prepare_codex', 'info-prepare-codex'))) {
+        foreach ($entry in @(@('chiyo', 'chiyo'), @('runtime_worker', 'info-runtime-worker'))) {
             Invoke-Checked $dart @('compile', 'exe', '--target-os', 'windows', '--target-arch', 'x64', "bin/$($entry[0]).dart", '-o', (Join-Path $cli "$($entry[1]).exe"))
         }
     } finally { Pop-Location }
@@ -120,9 +120,9 @@ try {
     & (Join-Path $PSScriptRoot 'package-windows-ssh-session.ps1') -DestinationDirectory $cli | Out-Null
     Copy-Item -LiteralPath (Join-Path $cli 'info-ssh-session.exe') -Destination (Join-Path $app 'info-ssh-session.exe')
     New-Item -ItemType Directory -Path (Join-Path $cli 'template') | Out-Null
-    Copy-Item -LiteralPath 'integrations/codex/skills/agent-info-access/SKILL.md' -Destination (Join-Path $cli 'template/SKILL.md')
+    Copy-Item -LiteralPath 'integrations/skills/agent-info-access/SKILL.md' -Destination (Join-Path $cli 'template/SKILL.md')
     New-Item -ItemType Directory -Path (Join-Path $cli 'template/references') | Out-Null
-    foreach ($reference in Get-ChildItem -LiteralPath 'integrations/codex/skills/agent-info-access/references' -File -Filter '*.md') {
+    foreach ($reference in Get-ChildItem -LiteralPath 'integrations/skills/agent-info-access/references' -File -Filter '*.md') {
         Copy-Item -LiteralPath $reference.FullName -Destination (Join-Path $cli "template/references/$($reference.Name)")
     }
 
@@ -190,7 +190,6 @@ try {
         }
     }
     Copy-Item -LiteralPath 'docs/development/windows-online-delivery.md' -Destination (Join-Path $payload 'README.md')
-    Copy-Item -LiteralPath 'docs/development/windows-codex-integration.md' -Destination (Join-Path $payload 'CODEX-INTEGRATION.md')
     Copy-Item -LiteralPath 'docs/development/windows-online-acceptance.md' -Destination (Join-Path $payload 'ACCEPTANCE.md')
     $flutterVersion = (& $flutter --version --machine | Out-String | ConvertFrom-Json)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot record Flutter SDK version.' }

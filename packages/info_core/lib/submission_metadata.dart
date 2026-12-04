@@ -1,3 +1,17 @@
+import 'dart:convert';
+import 'dart:math';
+
+bool validChatId(String value) =>
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,149}$').hasMatch(value);
+
+String generateChatId() {
+  final random = Random.secure();
+  final token = base64Url
+      .encode(List.generate(12, (_) => random.nextInt(256)))
+      .replaceAll('=', '');
+  return 'chat-$token';
+}
+
 /// Display metadata only. These values never identify an authorization session
 /// or replace a device/session capability. Empty values remain valid for legacy
 /// records; new command requirements are enforced by the transport.

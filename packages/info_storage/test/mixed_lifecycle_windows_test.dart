@@ -80,11 +80,8 @@ void main({bool runOnMacOS = false}) {
             );
             f.item = await f.saveDocument('第二版虚构简历。', f.item);
           case 'end':
-            final response = await f.hook({
-              'hook_event_name': 'SessionEnd',
-              'session_id': f.chat,
-            });
-            expect(response['systemMessage'], contains('ended'));
+            final response = await f.endChat();
+            expect(response['status'], 'ended');
         }
         await f.service.owner.reconcileInformationFileDeliveries();
         if (ending == 'rotate') {
@@ -227,15 +224,8 @@ void main({bool runOnMacOS = false}) {
           (await f.call(f.run('restart-command')))['errorCode'],
           'session_required',
         );
-        final retained = await f.hook({
-          'hook_event_name': 'SessionStart',
-          'source': 'resume',
-          'session_id': f.chat,
-        });
-        expect(
-          retained['hookSpecificOutput']['additionalContext'],
-          contains('Retain'),
-        );
+        final started = await f.openNewChat();
+        expect(started['status'], 'ok');
         expect(
           (await f.call(f.fetch('resume-file')))['errorCode'],
           'not_authorized',
@@ -272,11 +262,8 @@ void main({bool runOnMacOS = false}) {
       expect(f.input.batches, 0);
       expect(f.service.owner.credentialExecutions, isEmpty);
       expect(await File('${f.root.path}/receiver-count').exists(), false);
-      final end = await f.hook({
-        'hook_event_name': 'SessionEnd',
-        'session_id': f.chat,
-      });
-      expect(end['systemMessage'], contains('ended'));
+      final end = await f.endChat();
+      expect(end['status'], 'ended');
       expect(
         (await f.call(f.fetch('ended-file')))['errorCode'],
         'session_ended',
@@ -323,11 +310,8 @@ void main({bool runOnMacOS = false}) {
       );
       try {
         await f.lockWrites();
-        final ended = await f.hook({
-          'hook_event_name': 'SessionEnd',
-          'session_id': f.chat,
-        });
-        expect(ended['systemMessage'], contains('ended'));
+        final ended = await f.endChat();
+        expect(ended['status'], 'ended');
         await File(
           '${f.root.path}/release-receiver',
         ).writeAsString('released', flush: true);

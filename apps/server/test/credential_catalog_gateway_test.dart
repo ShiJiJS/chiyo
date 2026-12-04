@@ -98,15 +98,6 @@ void main() {
         }))['status'],
         'invalid_request',
       );
-      await f.owner.request(
-        'POST',
-        '/v1/owner/devices/${f.profiles.first.deviceToken.split('.').first}/revoke',
-        {'operationId': 'revoke-catalog-device'},
-      );
-      expect(
-        (await client.execute({'command': 'credential-catalog'}))['status'],
-        isNot('ok'),
-      );
     },
   );
 }

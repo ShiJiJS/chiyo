@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOLS = [('info', 'info'), ('codex_info', 'info-codex'), ('codex_hook', 'info-codex-hook')]
+TOOLS = [('chiyo', 'chiyo'), ('runtime_worker', 'info-runtime-worker')]
 
 
 def digest(path):

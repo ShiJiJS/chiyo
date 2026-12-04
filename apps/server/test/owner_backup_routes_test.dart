@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/server_configuration.dart';
 import 'package:info_storage/info_storage.dart';
@@ -334,10 +333,6 @@ void main() {
         'unauthorized',
       );
       expect(oldChat['sessionSecret'], isNotNull);
-      expect(
-        (await f.owner.request('GET', '/v1/owner/devices'))['devices'],
-        isEmpty,
-      );
       final catalog = await f.owner.request('GET', '/v1/owner/catalog');
       expect(catalog['directories'], isNotEmpty);
       final inbox = approvalResultsFromJson(
@@ -347,34 +342,21 @@ void main() {
       );
       expect(inbox.pending, 0);
       expect(inbox.items, isEmpty);
-      // An exact retry reads the old receipt without invalidating a new identity.
-      final newDevice = await f.owner.request('POST', '/v1/owner/devices', {
-        'operationId': 'after-restore-device',
-        'name': 'New target device',
-      });
-      final newAgent = AgentConnection(
-        AgentConnectionProfile(
-          address: f.owner.address,
-          serverId: f.owner.serverId,
-          deviceToken: newDevice['deviceToken'] as String,
-          certificate: f.certificate,
-        ),
+      // After restore, a fresh session reads the restored plugins & templates.
+      expect(
+        (await f.agents.first.call('/plugins/catalog', {}))['status'],
+        'ok',
       );
-      try {
-        expect((await newAgent.call('/plugins/catalog', {}))['status'], 'ok');
-        final templates = await newAgent.call('/templates/catalog', {});
-        expect(templates['status'], 'ok');
-        expect(templates['templates'], isNotEmpty);
-        final first = (templates['templates'] as List).first as Map;
-        expect(
-          (await newAgent.call('/templates/read', {
-            'templateId': first['id'],
-          }))['status'],
-          'ok',
-        );
-      } finally {
-        newAgent.close();
-      }
+      final templates = await f.agents.first.call('/templates/catalog', {});
+      expect(templates['status'], 'ok');
+      expect(templates['templates'], isNotEmpty);
+      final first = (templates['templates'] as List).first as Map;
+      expect(
+        (await f.agents.first.call('/templates/read', {
+          'templateId': first['id'],
+        }))['status'],
+        'ok',
+      );
       final after = (await f.repo.openServerState()).generation;
       final duplicate = backupReceiptFromJson(
         await f.owner.request(
@@ -385,10 +367,6 @@ void main() {
       );
       expect(backupReceiptToJson(duplicate), backupReceiptToJson(restored));
       expect((await f.repo.openServerState()).generation, after);
-      expect(
-        (await f.owner.request('GET', '/v1/owner/devices'))['devices'],
-        hasLength(1),
-      );
       final snapshot = jsonEncode((await f.repo.openServerState()).payload);
       expect(snapshot.contains(source.key), isFalse);
       expect(snapshot.contains('SYNTHETIC_PASSWORD'), isFalse);
@@ -487,10 +465,6 @@ void main() {
       );
       expect(f.runtime.service.owner.information, isEmpty);
       expect((await f.repo.openServerState()).generation, state.generation);
-      expect(
-        (await f.owner.request('GET', '/v1/owner/devices'))['devices'],
-        hasLength(2),
-      );
       await expectLater(
         f.owner.request('GET', '/v1/owner/backups/operations/${c.operationId}'),
         remoteFails('operation_not_found'),

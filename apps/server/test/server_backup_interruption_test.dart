@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/owner_client.dart';
 import 'package:info_server/server_configuration.dart';
 import 'package:info_storage/info_storage.dart';
@@ -146,11 +145,6 @@ void main() {
       });
       await start();
       final originalServer = connection!.serverId;
-      final device = await connection!.request('POST', '/v1/owner/devices', {
-        'operationId': 'crash-device',
-        'name': '合成中断设备',
-      });
-      final devices = await connection!.request('GET', '/v1/owner/devices');
       final database = File('${root.path}/data/library.db');
       final journal = File('${database.path}-journal');
 
@@ -264,25 +258,12 @@ void main() {
       await start();
       expect(connection!.serverId, originalServer);
       expect(await connection!.information(), isEmpty);
-      expect(await connection!.request('GET', '/v1/owner/devices'), devices);
-      final oldDevice = AgentConnection(
-        AgentConnectionProfile(
-          address: connection!.address,
-          deviceToken: device['deviceToken'] as String,
-          serverId: originalServer,
-          certificate: await File(tls.ca).readAsString(),
-        ),
+      expect(
+        (await connection!.forwardAgent('/session/start', {
+          'chatLabel': '回退后仍有效',
+        }))['status'],
+        'ok',
       );
-      try {
-        expect(
-          (await oldDevice.call('/session/lifecycle', {
-            'chatLabel': '回退后仍有效',
-          }))['status'],
-          'ok',
-        );
-      } finally {
-        oldDevice.close();
-      }
       await expectLater(
         connection!.request(
           'GET',
@@ -316,10 +297,6 @@ void main() {
       expect(
         installed.map(informationToJson),
         unorderedEquals(originals.map(informationToJson)),
-      );
-      expect(
-        (await connection!.request('GET', '/v1/owner/devices'))['devices'],
-        isEmpty,
       );
       expect(Process.killPid(vmPid!, ProcessSignal.sigterm), isTrue);
       expect(await process!.exitCode.timeout(const Duration(seconds: 15)), 0);

@@ -57,7 +57,7 @@ final class PrivateConnectionProfileStore implements ConnectionProfileStore {
     await _supported();
     final active = AutomaticConnectionStore(directory);
     if (await active.readOwner() != null) {
-      await active.publish(profile.toJson(), null);
+      await active.publishOwner(profile.toJson());
     } else {
       await PrivateConnectionFiles.write(
         File('$directory/connection.json'),
@@ -71,6 +71,6 @@ final class PrivateConnectionProfileStore implements ConnectionProfileStore {
     OwnerClient client,
   ) async {
     await _supported();
-    await AutomaticConnectionStore(directory).connect(client, profile.toJson());
+    await AutomaticConnectionStore(directory).publishOwner(profile.toJson());
   }
 }

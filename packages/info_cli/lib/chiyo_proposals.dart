@@ -318,9 +318,10 @@ extension _ChiyoProposals on ChiyoCli {
         }
       }
     }
+    final session = await _sessionInfo(_activeClient);
     input.addAll({
-      'agentName': _activeContext.agentName,
-      'externalChatId': _activeContext.chatId,
+      'agentName': session.agentName,
+      'externalChatId': session.chatId,
     });
     return (input: input, files: files, templates: templates.values.toList());
   }
@@ -438,13 +439,14 @@ extension _ChiyoProposals on ChiyoCli {
         });
       }
     }
+    final session = await _sessionInfo(client);
     final response = await client.execute(
       {
         ...submission,
         'command': '$kind-submit',
         'operationId': intent.operationId,
-        'agentName': _activeContext.agentName,
-        'externalChatId': _activeContext.chatId,
+        'agentName': session.agentName,
+        'externalChatId': session.chatId,
         'submissionVersion': 1,
       },
       checkedSourceFiles: {

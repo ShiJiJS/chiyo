@@ -20,15 +20,10 @@ class MacAgentBundle {
     appExecutable,
     'app/chiyo.app/Contents/Info.plist',
     'cli/chiyo',
-    'cli/info',
-    'cli/info-codex',
-    'cli/info-codex-hook',
     'cli/info-runtime-worker',
-    'cli/info-prepare-codex',
     'cli/template/SKILL.md',
     'cli/template/references/credential-use.md',
     'cli/template/references/information-files.md',
-    'CODEX-INTEGRATION.md',
   ];
   static const embeddedDirectory = 'Resources/AgentIntegration';
   static final embeddedFiles = requiredFiles

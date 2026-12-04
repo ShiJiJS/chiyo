@@ -1,40 +1,35 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:crypto/crypto.dart';
 import 'package:info_core/new_file_publish.dart';
 
-String codexRegistrationPath() {
+String chiyoIntegrationDescriptorPath() {
   if (Platform.isMacOS) {
     final home = Platform.environment['HOME'];
     if (home == null || home.isEmpty) {
       throw const FormatException('Missing home');
     }
-    return '$home/Library/Application Support/AgentInfo/codex/integration.json';
+    return '$home/Library/Application Support/Chiyo/cli/integration.json';
   }
   if (Platform.isWindows) {
     final base = Platform.environment['LOCALAPPDATA'];
     if (base == null || base.isEmpty) {
       throw const FormatException('Missing local data');
     }
-    return '$base/AgentInfo/Codex/integration.json';
+    return '$base/Chiyo/CLI/integration.json';
   }
   throw const FormatException('Unsupported platform');
 }
 
-/// Register only public paths and hashes. This does not install a Skill,
-/// create an association, edit Codex configuration or grant hook trust.
-Future<Map<String, Object?>> registerCodexRuntime(
+/// Registers only public paths and hashes for the generic `chiyo` CLI bundle.
+Future<Map<String, Object?>> registerChiyoCliRuntime(
   Directory bundle, {
   File? descriptor,
 }) async {
   final root = Directory(await bundle.resolveSymbolicLinks());
   final suffix = Platform.isWindows ? '.exe' : '';
-  final binaries = [
-    'chiyo$suffix',
-    'info-codex$suffix',
-    'info-codex-hook$suffix',
-    'info-runtime-worker$suffix',
-  ];
+  final binaries = ['chiyo$suffix', 'info-runtime-worker$suffix'];
   final skillRoots = [
     Directory.fromUri(root.uri.resolve('template')),
     Directory.fromUri(root.uri.resolve('skills/agent-info-access')),
@@ -96,16 +91,14 @@ Future<Map<String, Object?>> registerCodexRuntime(
     });
   }
   final registration = <String, Object?>{
-    'schemaVersion': 2,
+    'schemaVersion': 3,
     'bundleDirectory': root.path,
     'cliPath': '${root.path}/${binaries[0]}',
-    'legacyCliPath': '${root.path}/${binaries[1]}',
-    'hookPath': '${root.path}/${binaries[2]}',
-    'workerPath': '${root.path}/${binaries[3]}',
+    'workerPath': '${root.path}/${binaries[1]}',
     'skillPath': '${root.path}/$skillRelative',
     'files': rows,
   };
-  final target = descriptor ?? File(codexRegistrationPath());
+  final target = descriptor ?? File(chiyoIntegrationDescriptorPath());
   if (target.uri.pathSegments.last != 'integration.json') {
     throw const FormatException('Not a runtime descriptor');
   }
@@ -118,43 +111,18 @@ Future<Map<String, Object?>> registerCodexRuntime(
         await target.length() > 262144) {
       throw const FormatException('Unsafe existing descriptor');
     }
-    final old = jsonDecode(await target.readAsString());
-    if (old is! Map ||
-        !{1, 2}.contains(old['schemaVersion']) ||
-        old['files'] is! List ||
-        old['cliPath'] is! String) {
-      throw const FormatException('Not an existing runtime descriptor');
-    }
-    if (jsonEncode(old) == jsonEncode(registration)) return registration;
-  }
-  final parentType = await FileSystemEntity.type(
-    target.parent.path,
-    followLinks: false,
-  );
-  if (parentType != FileSystemEntityType.notFound &&
-      parentType != FileSystemEntityType.directory) {
-    throw const FormatException('Unsafe descriptor directory');
   }
   await target.parent.create(recursive: true);
-  if (!Platform.isWindows) {
-    final permission = await Process.run('/bin/chmod', [
-      '700',
-      target.parent.path,
-    ]);
-    if (permission.exitCode != 0) {
-      throw const FileSystemException('Cannot protect descriptor directory');
-    }
-  }
-  final stage = await target.parent.createTemp('.runtime-registration-');
+  final staging = await target.parent.createTemp('.integration-');
   try {
-    final pending = File('${stage.path}/integration.json');
-    await pending.writeAsString(
+    final staged = File('${staging.path}/integration.json');
+    await staged.writeAsString(
       '${const JsonEncoder.withIndent('  ').convert(registration)}\n',
       flush: true,
     );
-    await publishReplacingFile(pending.path, target.path);
+    await publishReplacingFile(staged.path, target.absolute.path);
   } finally {
-    if (await stage.exists()) await stage.delete(recursive: true);
+    if (await staging.exists()) await staging.delete(recursive: true);
   }
   return registration;
 }

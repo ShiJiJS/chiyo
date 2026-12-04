@@ -6,6 +6,7 @@ import 'owner_workspace_proposals.dart';
 import 'owner_workspace_plugins.dart';
 import 'owner_workspace_legacy_templates.dart';
 import 'owner_plugin_picker.dart';
+import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart' show OwnerInbox;
 import 'package:flutter/material.dart';
 import '../desktop_runtime.dart';
@@ -52,6 +53,7 @@ class OwnerWorkspaceHost extends StatefulWidget {
     this.fileOpens,
     this.localConfiguration,
     this.localConnection,
+    this.agentServer,
     this.replication,
     this.backupPicker = const NativeBackupFilePicker(),
     this.filePicker = const NativeInformationFilePicker(),
@@ -64,6 +66,7 @@ class OwnerWorkspaceHost extends StatefulWidget {
   final InformationFileOpens? fileOpens;
   final LocalLibraryConfiguration? localConfiguration;
   final AgentConnectionProfile? localConnection;
+  final AgentServer? agentServer;
   final LibraryReplication? replication;
   final BackupFilePicker backupPicker;
   final InformationFilePicker filePicker;
@@ -130,9 +133,8 @@ class _OwnerWorkspaceHostState extends State<OwnerWorkspaceHost> {
         : null;
     final old = _serverRequests;
     if (profile == null && old == null) {
-      if (widget.localConnection != null) {
-        await widget.localConfiguration!.publish(widget.localConnection!);
-      }
+      _attachAgentHub(null, null);
+      await widget.localConfiguration?.publishOwnerMode();
       return;
     }
     await old?.close();
@@ -146,6 +148,7 @@ class _OwnerWorkspaceHostState extends State<OwnerWorkspaceHost> {
               if (mounted) _source.notifyExternalChange();
             },
           );
+    _attachAgentHub(_serverRequests, profile);
     setState(() {
       _storageDescription = enabled ? '服务器同步' : '本地模式';
       _replaceSource();
@@ -157,8 +160,31 @@ class _OwnerWorkspaceHostState extends State<OwnerWorkspaceHost> {
     }
     if (_serverRequests != null) {
       await _serverRequests!.activate();
-    } else if (widget.localConnection != null) {
-      await widget.localConfiguration!.publish(widget.localConnection!);
+    } else {
+      await widget.localConfiguration?.publishOwnerMode();
+    }
+  }
+
+  void _attachAgentHub(
+    ServerRequestConnection? requests,
+    ConnectionProfile? profile,
+  ) {
+    final server = widget.agentServer;
+    if (server == null) return;
+    if (requests != null && profile != null) {
+      server.upstreamHandler = requests.forwardAgent;
+      server.modeInfo = () => (
+        mode: 'server',
+        approvalLocation: 'server',
+        libraryId: profile.serverId,
+      );
+    } else {
+      server.upstreamHandler = null;
+      server.modeInfo = () => (
+        mode: 'local',
+        approvalLocation: 'local-app',
+        libraryId: widget.localConfiguration?.serverId,
+      );
     }
   }
 
@@ -289,6 +315,7 @@ class _OwnerWorkspaceHostState extends State<OwnerWorkspaceHost> {
 
   @override
   void dispose() {
+    widget.agentServer?.upstreamHandler = null;
     unawaited(_serverRequests?.close());
     _connectionSettingsRequests.dispose();
     _syncController?.dispose();

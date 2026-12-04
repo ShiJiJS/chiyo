@@ -3,7 +3,6 @@ library;
 
 // Real OnlineServer fixture uses POSIX secret mounts. Windows behavior is
 // exercised by the explicit existing-NAS tests, without relaxing that boundary.
-import 'package:info_server/agent_devices.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,7 +47,6 @@ void main() {
         );
         final service = runtime.service;
         final server = await OnlineServer.start(
-          devices: AgentDeviceRegistry(repo),
           runtime: runtime,
           tls: tls,
           ownerToken: token,

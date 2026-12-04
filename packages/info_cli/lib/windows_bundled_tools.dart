@@ -65,11 +65,7 @@ class WindowsBundledTools {
         final name = binary.uri.pathSegments.last.toLowerCase();
         if (!const {
               'chiyo.exe',
-              'info.exe',
-              'info-codex.exe',
-              'info-codex-hook.exe',
               'info-runtime-worker.exe',
-              'info-prepare-codex.exe',
             }.contains(name) ||
             _path(await binary.resolveSymbolicLinks()) != _path(binary.path)) {
           return null;

@@ -1,11 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_cli/device_credential_batch_host.dart';
 import 'package:info_cli/browser_fill_types.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/automatic_connection.dart';
 import 'package:info_workspace/approval_transport.dart';
 import 'package:info_workspace/workspace_approvals.dart';
 import 'package:test/test.dart';
@@ -66,31 +64,25 @@ void main() {
       final f = await DeviceCredentialFixture.create();
       addTearDown(f.dispose);
       final directory = Directory('${f.root.path}/app-private');
-      await AutomaticConnectionStore(
-        directory.path,
-      ).publish({'mode': 'server'}, f.profiles.first);
+      await f.publishEndpoint(directory, index: 0);
       final driver = _DeniedFocus();
       final host = await DeviceCredentialBatchHost.start(
         directory: directory,
         driver: driver,
       );
       addTearDown(host.close);
-      final chat = await f.agents.first.call('/session/lifecycle', {
+      final chat = await f.agents.first.call('/session/start', {
+        'agentName': 'Trial Agent',
         'chatLabel': 'Synthetic permission refusal',
+        'externalChatId': 'permission-trial',
       });
-      final file = File('${f.root.path}/cli-chat/context.json');
-      await ChiyoContext(
-        chatId: 'permission-trial',
-        agentName: 'Trial Agent',
-        secret: chat['sessionSecret'] as String,
-        port: f.profiles.first.address.port,
-        connection: f.profiles.first,
-      ).saveNew(file);
+      final sessionToken = chat['sessionToken'] as String;
       final result =
           await ChiyoCli(
             environment: {
-              'CHIYO_CONTEXT': file.path,
+              'CHIYO_SESSION_TOKEN': sessionToken,
               'CHIYO_CONNECTION_DIRECTORY': directory.path,
+              'CHIYO_STATE_DIR': '${f.root.path}/state',
             },
           ).run([
             'fill',
@@ -126,27 +118,19 @@ void main() {
       final f = await DeviceCredentialFixture.create();
       addTearDown(f.dispose);
       final directory = Directory('${f.root.path}/app-private');
-      await AutomaticConnectionStore(
-        directory.path,
-      ).publish({'mode': 'server'}, f.profiles.first);
+      await f.publishEndpoint(directory, index: 0);
       final browser = _Browser();
       final host = await DeviceCredentialBatchHost.start(
         directory: directory,
         browser: browser,
       );
       addTearDown(host.close);
-      final opened = await f.agents.first.call('/session/lifecycle', {
+      final opened = await f.agents.first.call('/session/start', {
+        'agentName': 'Trial Agent',
         'chatLabel': 'Synthetic public fill',
+        'externalChatId': 'synthetic-public-fill',
       });
-      final context = ChiyoContext(
-        chatId: 'synthetic-public-fill',
-        agentName: 'Trial Agent',
-        secret: opened['sessionSecret'] as String,
-        port: f.profiles.first.address.port,
-        connection: f.profiles.first,
-      );
-      final file = File('${f.root.path}/cli-chat/context.json');
-      await context.saveNew(file);
+      final sessionToken = opened['sessionToken'] as String;
       const password = 'SYNTHETIC-CLI-PRIVATE-中文';
       final c = await f.runtime.run(() async {
         final c = await f.runtime.service.owner.createStringCredential(
@@ -165,8 +149,9 @@ void main() {
         );
       });
       final env = {
-        'CHIYO_CONTEXT': file.path,
+        'CHIYO_SESSION_TOKEN': sessionToken,
         'CHIYO_CONNECTION_DIRECTORY': directory.path,
+        'CHIYO_STATE_DIR': '${f.root.path}/state',
       };
       Future<ChiyoRunResult> call(List<String> args) =>
           ChiyoCli(environment: env).run([...args, '--json']);
@@ -269,7 +254,7 @@ void main() {
       );
       for (final response in [requested, run, result, retry]) {
         expect(response.render(), isNot(contains(password)));
-        expect(response.render(), isNot(contains(context.secret)));
+        expect(response.render(), isNot(contains(sessionToken)));
         expect(response.render(), isNot(contains('privateProof')));
       }
       final invalid = await ChiyoCli(

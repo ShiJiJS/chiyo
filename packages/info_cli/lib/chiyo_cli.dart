@@ -5,10 +5,10 @@ import 'package:crypto/crypto.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/protocol_json.dart';
 import 'package:info_remote/agent_connection.dart';
-import 'package:info_remote/automatic_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'agent_client.dart';
 import 'chiyo_command_line.dart';
-import 'chiyo_context.dart';
+import 'cli_state.dart';
 import 'chrome_browser_fill.dart';
 import 'chiyo_intents.dart';
 import 'chiyo_programs.dart';
@@ -51,6 +51,11 @@ class _PublicFailure implements Exception {
   final int exitCode;
 }
 
+class _ProtocolFailure implements Exception {
+  const _ProtocolFailure(this.result);
+  final Map<String, dynamic> result;
+}
+
 /// Public CLI workflow. Host context and transport are internal to business
 /// commands; help parses without touching configuration or opening a session.
 class ChiyoCli {
@@ -91,34 +96,56 @@ class ChiyoCli {
         final data = await ChromeBrowserFill(address).pages();
         return _success(data, invocation);
       }
-      final context = await _context(invocation);
-      _activeContext = context;
+      final token = _sessionToken(invocation);
+      final endpoint = await _requireAppEndpoint();
+      _activeEndpoint = endpoint;
+      _sessionSecret = token;
+      _cachedSession = null;
+      final stateRoot = resolveChiyoCliStateDirectory(environment: environment);
       _intents = ChiyoIntentStore(
-        Directory('${_contextFile!.parent.path}/chiyo-intents').absolute,
-        chiyoIntentDigest({
-          'session': context.secret,
-          'connection': context.connection?.toPrivateJson(),
-          'port': context.port,
-        }),
+        Directory('${stateRoot.path}/chiyo-intents').absolute,
+        chiyoIntentDigest({'session': token}),
       );
-      client = context.client(
-        stateDirectory: context.connection == null
-            ? null
-            : Directory('${_contextFile!.parent.path}/device-files'),
+      final profile = endpoint.toLocalProfile();
+      client = AgentClient.remote(
+        profile,
+        sessionSecret: token,
+        requireSubmissionMetadata: true,
+        hostedCredentialExecutions: true,
+        deviceFileStateDirectory: Directory('${stateRoot.path}/device-files'),
       );
+      _activeClient = client;
       if (invocation.path == 'connection show' ||
           invocation.path == 'chat show') {
-        final live = await client.execute({
-          'command': 'session-check',
-        }, maintainDeviceState: false);
-        if (live['status'] != 'ok') return _protocol(live, invocation);
-        return _success({'status': 'ok', ...context.publicStatus}, invocation);
+        final info = await _sessionInfo(client);
+        return _success({'status': 'ok', ...info.publicStatus}, invocation);
       }
       if (invocation.path == 'doctor') {
-        return await _doctor(invocation, context, client);
+        return await _doctor(invocation, client);
+      }
+      if (const {
+        'catalog list',
+        'directories list',
+        'credentials list',
+        'templates list',
+        'templates show',
+        'templates examples',
+      }.contains(invocation.path)) {
+        await _sessionInfo(client);
+      }
+      final result = await _execute(invocation, client);
+      if (result['status'] == 'service_unavailable' &&
+          (result['errorCode'] == null ||
+              result['errorCode'] == 'service_unavailable') &&
+          !await _isLocalAppAlive(endpoint)) {
+        throw const _PublicFailure(
+          'app_not_running',
+          '请先启动知予（Chiyo）桌面 App。',
+          3,
+        );
       }
       return _protocol(
-        await _execute(invocation, client),
+        result,
         invocation,
         executing: {
           'fill run',
@@ -129,13 +156,8 @@ class ChiyoCli {
           'files release',
         }.contains(invocation.path),
       );
-    } on ChiyoContextMismatch {
-      return _failure(
-        'context_mismatch',
-        '这份私有配置属于另一聊天，请使用本聊天的配置；不能用公开聊天编号找回或继承其他聊天的批准。',
-        3,
-        invocation?.json ?? false,
-      );
+    } on _ProtocolFailure catch (error) {
+      return _protocol(error.result, invocation!);
     } on ChiyoUsageFailure catch (error) {
       return _failure(
         'invalid_usage',
@@ -176,8 +198,8 @@ class ChiyoCli {
     } on Object {
       // Never echo paths, protocol bodies, private references or raw exceptions.
       return _failure(
-        'context_unavailable',
-        '当前聊天连接不可用；请检查本聊天的私有配置或运行 chiyo doctor。',
+        'app_not_running',
+        '当前无法连接知予桌面 App；请先启动知予桌面 App 或运行 chiyo doctor。',
         3,
         invocation?.json ?? arguments.contains('--json'),
       );
@@ -186,101 +208,138 @@ class ChiyoCli {
     }
   }
 
-  File? _contextFile;
   late ChiyoIntentStore _intents;
-  late ChiyoContext _activeContext;
-  Future<ChiyoContext> _context(ChiyoInvocation i) async {
-    final supplied =
-        i.root['context'] as String? ?? environment['CHIYO_CONTEXT'];
-    String? reference = supplied;
-    if (i.root['context-stdin'] == true) {
-      if (supplied != null) throw const ChiyoUsageFailure('只能提供一种聊天上下文来源。');
-      final value = decodeProtocolObject(
-        await _read(input, 16384),
-        maxBytes: 16384,
+  late AppEndpoint _activeEndpoint;
+  late String _sessionSecret;
+  late AgentClient _activeClient;
+  ({String chatId, String agentName, Map<String, Object?> publicStatus})?
+  _cachedSession;
+
+  String _sessionToken(ChiyoInvocation i) {
+    final token =
+        i.root['session'] as String? ?? environment['CHIYO_SESSION_TOKEN'];
+    if (token == null || token.trim().isEmpty) {
+      throw const _PublicFailure(
+        'session_required',
+        '缺少会话凭证。请先运行 chiyo chat start，并通过 CHIYO_SESSION_TOKEN 或 --session 传入返回的 sessionToken。',
+        3,
       );
-      if (value.length != 1 || value['association'] is! String) {
+    }
+    return token.trim();
+  }
+
+  Future<AppEndpoint> _requireAppEndpoint() async {
+    final endpoint = await discoverAppEndpoint(environment: environment);
+    if (endpoint == null) {
+      throw const _PublicFailure(
+        'app_not_running',
+        '请先启动知予（Chiyo）桌面 App。',
+        3,
+      );
+    }
+    return endpoint;
+  }
+
+  Future<bool> _isLocalAppAlive(AppEndpoint endpoint) async {
+    final conn = AgentConnection(endpoint.toLocalProfile());
+    try {
+      final result = await conn.call(
+        '/health',
+        const {},
+        timeout: const Duration(seconds: 2),
+      );
+      return result['status'] == 'ok';
+    } on Object {
+      return false;
+    } finally {
+      conn.close();
+    }
+  }
+
+  Future<({String chatId, String agentName, Map<String, Object?> publicStatus})>
+  _sessionInfo(AgentClient client) async {
+    if (_cachedSession != null) return _cachedSession!;
+    final live = await client.execute({
+      'command': 'session-check',
+    }, maintainDeviceState: false);
+    if (live['status'] == 'service_unavailable') {
+      if (!await _isLocalAppAlive(_activeEndpoint)) {
         throw const _PublicFailure(
-          'context_unavailable',
-          'stdin 必须仅包含宿主提供的私有上下文引用。',
+          'app_not_running',
+          '请先启动知予（Chiyo）桌面 App。',
           3,
         );
       }
-      reference = value['association'] as String;
+      throw _ProtocolFailure(live);
     }
-    if (reference == null || reference.isEmpty) {
-      throw const _PublicFailure(
-        'context_required',
-        '缺少本聊天的私有配置。宿主应提供 CHIYO_CONTEXT；普通终端可用 chiyo chat start 建立新聊天。',
-        3,
-      );
+    if (live['status'] != 'ok') {
+      throw _ProtocolFailure(live);
     }
-    _contextFile = File(reference);
-    return ChiyoContext.load(_contextFile!, environment: environment);
+    final chatId = live['chatId'] as String? ?? '';
+    final agentName = live['agentName'] as String? ?? '';
+    final publicStatus = <String, Object?>{
+      if (chatId.isNotEmpty) 'chatId': chatId,
+      if (agentName.isNotEmpty) 'agentName': agentName,
+      if (live['chatLabel'] is String) 'chatLabel': live['chatLabel'],
+      if (live['mode'] != null) 'mode': live['mode'],
+      if (live['libraryId'] != null) 'libraryId': live['libraryId'],
+      if (live['approvalLocation'] != null)
+        'approvalLocation': live['approvalLocation'],
+      'executionDevice': live['executionDevice'] ?? Platform.localHostname,
+    };
+    return _cachedSession = (
+      chatId: chatId,
+      agentName: agentName,
+      publicStatus: publicStatus,
+    );
   }
 
   Future<ChiyoRunResult> _start(ChiyoInvocation i) async {
-    if (i.root['context'] != null || i.root['context-stdin'] == true) {
-      throw const ChiyoUsageFailure('新建聊天使用 --context-out，不覆盖现有上下文。');
+    if (i.root['session'] != null) {
+      throw const ChiyoUsageFailure('新建聊天无需传 --session。');
     }
-    final target = File(_required(i, 'context-out'));
-    final agent = _required(i, 'agent'),
-        chat = _required(i, 'id'),
-        label = _required(i, 'label');
-    final hostChat =
-        environment['CHIYO_CHAT_ID'] ?? environment['CODEX_THREAD_ID'];
-    if (hostChat != null && hostChat != chat) {
-      throw const ChiyoUsageFailure(
-        '--id 与当前宿主的聊天标识不一致；请使用当前 CHIYO_CHAT_ID 或 CODEX_THREAD_ID 提供的真实标识。尚未创建聊天。',
-      );
+    final agent = _required(i, 'agent').trim();
+    final label = _required(i, 'label').trim();
+    final chat = (i.options['id'] as String?)?.trim();
+    if (chat != null && (chat.isEmpty || !validChatId(chat))) {
+      throw const ChiyoUsageFailure('--id 格式无效。');
     }
-    if (!target.isAbsolute ||
-        await FileSystemEntity.type(target.path, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-      throw const ChiyoUsageFailure('--context-out 必须指向新的私有文件绝对路径。');
-    }
-    final profilePath = i.options['connection'] as String?;
-    final profileFile = profilePath != null
-        ? File(profilePath)
-        : await discoverAgentConnection(environment: environment);
-    if (profileFile == null) {
-      throw const _PublicFailure(
-        'connection_unavailable',
-        '请先在知予 App 选择本地模式或连接服务器。',
-        3,
-      );
-    }
-    final profile = await AgentConnectionProfile.read(profileFile);
+    final endpoint = await _requireAppEndpoint();
     final client = AgentClient.remote(
-      profile,
+      endpoint.toLocalProfile(),
       sourceAgent: agent,
-      externalChatId: chat,
+      externalChatId: chat ?? '',
     );
-    var saved = false;
     try {
-      final result = await client.openLifecycleSession(label);
+      final result = await client.execute({
+        'command': 'session-start',
+        'agentName': agent,
+        'chatLabel': label,
+        'externalChatId': ?chat,
+      }, maintainDeviceState: false);
+      if (result['status'] == 'service_unavailable') {
+        if (!await _isLocalAppAlive(endpoint)) {
+          throw const _PublicFailure(
+            'app_not_running',
+            '请先启动知予（Chiyo）桌面 App。',
+            3,
+          );
+        }
+        return _protocol(result, i);
+      }
       if (result['status'] != 'ok') return _protocol(result, i);
-      final context = ChiyoContext(
-        chatId: chat,
-        agentName: agent,
-        secret: client.sessionSecret!,
-        endCapability: client.endCapability,
-        port: profile.address.port,
-        connection: profile,
-      );
-      await context.saveNew(target);
-      saved = true;
       return _success({
         'status': 'created',
-        ...context.publicStatus,
-        'next': '由调用方在本聊天的环境中设置 CHIYO_CONTEXT，指向刚指定的私有文件。',
+        'sessionToken': result['sessionToken'],
+        'chatId': ?result['chatId'],
+        'agentName': result['agentName'] ?? agent,
+        'mode': ?result['mode'],
+        'libraryId': ?result['libraryId'],
+        'approvalLocation': ?result['approvalLocation'],
+        'executionDevice': result['executionDevice'] ?? Platform.localHostname,
+        'next': '后续命令请通过环境变量 CHIYO_SESSION_TOKEN 或 --session 参数传入该 sessionToken。',
       }, i);
     } finally {
-      if (!saved && client.endCapability != null) {
-        await client
-            .endLifecycleSession(client.endCapability!)
-            .catchError((Object _) => <String, dynamic>{'status': 'unknown'});
-      }
       client.close();
     }
   }
@@ -526,11 +585,15 @@ class ChiyoCli {
             '业务文件应只包含 fields，每项填写 itemId 和 fieldId。',
           );
         }
+        final session = await _sessionInfo(client);
         final intent = await _intents.remember('access-request', {
           'command': 'request',
           'protocolVersion': 2,
           'purpose': _required(i, 'purpose'),
           'fields': fields,
+          'agentName': session.agentName,
+          'externalChatId': session.chatId,
+          'submissionVersion': 1,
         }, operationId: o['operation'] as String?);
         return _submitAccess(client, intent);
       case 'files fetch':
@@ -556,7 +619,7 @@ class ChiyoCli {
       case 'fill request':
         return _requestFill(i);
       case 'fill targets':
-        return _batchClient.execute(_activeContext.secret, {
+        return _batchClient.execute(_sessionSecret, {
           'command': 'native-targets',
           'appId': _required(i, 'app'),
           if (o['window'] != null) 'windowId': o['window'],
@@ -661,20 +724,17 @@ class ChiyoCli {
 
   Future<ChiyoRunResult> _doctor(
     ChiyoInvocation i,
-    ChiyoContext context,
     AgentClient client,
   ) async {
-    final live = await client.execute({
-      'command': 'session-check',
-    }, maintainDeviceState: false);
-    if (live['status'] != 'ok') return _protocol(live, i);
+    final session = await _sessionInfo(client);
     final capabilities = await client.execute({
       'command': 'capabilities',
     }, maintainDeviceState: false);
     if (capabilities['status'] != 'ok') return _protocol(capabilities, i);
     final checks = <String, Object?>{
       'status': 'ok',
-      ...context.publicStatus,
+      ...session.publicStatus,
+      'appRunning': true,
       'sessionValid': true,
       'capabilities': capabilities['capabilities'],
       'credentialTools': capabilities['credentialTools'] ?? const [],
@@ -684,7 +744,7 @@ class ChiyoCli {
         .contains('credential-batches.v3');
     final nativeSupported = (capabilities['capabilities'] as List? ?? [])
         .contains('credential-native-fill.v2');
-    final host = batchSupported && context.connection != null
+    final host = batchSupported
         ? await _batchClient.execute(null, {'command': 'capabilities'})
         : <String, dynamic>{'status': 'unsupported_capability'};
     final appAvailable = host['status'] == 'ok';

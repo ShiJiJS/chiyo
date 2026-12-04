@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_core/info_core.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -22,7 +21,6 @@ void main() {
     final runtime = await OnlineInformationRuntime.open(repository: repo);
     final token = base64Url.encode(List.filled(32, 17)).replaceAll('=', '');
     final server = await OnlineServer.start(
-      devices: AgentDeviceRegistry(repo),
       runtime: runtime,
       tls: SecurityContext()
         ..useCertificateChain(tls.certificate)

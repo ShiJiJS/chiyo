@@ -14,6 +14,7 @@ import 'package:info_core/info_core.dart';
 import 'package:info_desktop/bundled_focused_fill.dart';
 import 'package:info_desktop/desktop_runtime.dart';
 import 'package:info_desktop/storage_desktop_launcher.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_workspace/approval_transport.dart';
@@ -71,17 +72,20 @@ void main() {
       WindowsPasswordReceiver? receiver;
       AgentClient? client;
       try {
-        await ui.resolve(
-          () => AutomaticConnectionStore(root.path).publish(
+        await ui.resolve(() async {
+          await AutomaticConnectionStore(root.path).publishOwner(
             ConnectionProfile(
               address: server.owner.address.toString(),
               token: server.token,
               serverId: server.owner.serverId,
               certificate: server.certificate,
             ).toJson(),
-            server.profiles.first,
-          ),
-        );
+          );
+          await server.publishEndpoint(root, index: 0);
+        });
+        final endpoint = (await ui.resolve(
+          () => AppEndpointStore(root.path).read(),
+        ))!;
         final driver = await ui.resolve(loadBundledFocusedFill);
         final nativeReceiver = await ui.resolve(
           () => WindowsPasswordReceiver.start(receiverPath, secret),
@@ -94,7 +98,7 @@ void main() {
         );
         final session = chat['sessionSecret'] as String;
         final active = client = AgentClient.remote(
-          server.profiles.first,
+          endpoint.toLocalProfile(),
           sessionSecret: session,
           focusedFillHostDirectory: root,
         );

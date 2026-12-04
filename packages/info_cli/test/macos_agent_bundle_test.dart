@@ -173,10 +173,10 @@ void main() {
   test(
     'missing and non-executable binaries do not fall back to another tool',
     () async {
-      await Process.run('/bin/chmod', ['600', file('cli/info').path]);
+      await Process.run('/bin/chmod', ['600', file('cli/chiyo').path]);
       expect((await probe.read()).status, 'bundle_invalid');
-      await Process.run('/bin/chmod', ['700', file('cli/info').path]);
-      await file('cli/info-codex-hook').delete();
+      await Process.run('/bin/chmod', ['700', file('cli/chiyo').path]);
+      await file('cli/info-runtime-worker').delete();
       expect((await probe.read()).status, 'bundle_invalid');
     },
   );

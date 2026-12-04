@@ -8,6 +8,7 @@ import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_desktop/desktop_runtime.dart';
 import 'package:info_desktop/storage_desktop_launcher.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/private_connection_files.dart';
@@ -39,25 +40,26 @@ void main() {
       final f = await ui.resolve(DeviceCredentialFixture.create);
       final root = Directory('${f.root.path}/desktop-private');
       final store = PrivateConnectionProfileStore(root.path);
-      await ui.resolve(
-        () => AutomaticConnectionStore(root.path).publish(
+      await ui.resolve(() async {
+        await AutomaticConnectionStore(root.path).publishOwner(
           ConnectionProfile(
             address: f.owner.address.toString(),
             token: f.token,
             serverId: f.owner.serverId,
             certificate: f.certificate,
           ).toJson(),
-          f.profiles.first,
-        ),
-      );
+        );
+        await f.publishEndpoint(root, index: 0);
+      });
       final driver = _Driver(), platform = NativeDesktopFixture();
+      final endpoint = (await ui.resolve(() => AppEndpointStore(root.path).read()))!;
       final chat = await ui.resolve(
         () => f.agents.first.call('/session/lifecycle', {
           'chatLabel': 'Synthetic desktop host',
         }),
       );
       final client = AgentClient.remote(
-        f.profiles.first,
+        endpoint.toLocalProfile(),
         sessionSecret: chat['sessionSecret'] as String,
         focusedFillHostDirectory: root,
       );

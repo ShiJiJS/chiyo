@@ -5,9 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
-import 'package:info_remote/agent_connection.dart';
 import 'package:info_remote/owner_client.dart';
-import 'package:info_server/agent_devices.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -15,6 +13,7 @@ import 'package:info_storage/info_storage.dart';
 import 'package:info_workspace/workspace_source.dart';
 import 'package:info_workspace/workspace_transport.dart';
 import 'package:test/test.dart';
+import 'support/owner_agent_proxy.dart';
 import 'support/tls_fixture.dart';
 
 void main() {
@@ -51,7 +50,6 @@ void main() {
         );
         server = await OnlineServer.start(
           runtime: runtime,
-          devices: AgentDeviceRegistry(repo),
           tls: tls,
           ownerToken: token,
           serverId: 'file-proposals-synthetic',
@@ -78,21 +76,13 @@ void main() {
       }
 
       await open();
+      final proxy = await OwnerAgentProxy.start(() => owner);
       addTearDown(() async {
+        await proxy.close();
         await close();
         await root.delete(recursive: true);
       });
-      final device = await owner.request('POST', '/v1/owner/devices', {
-        'operationId': 'file-enroll',
-        'name': 'Synthetic file CLI',
-      });
-      final profile = AgentConnectionProfile(
-        address: owner.address,
-        deviceToken: device['deviceToken'] as String,
-        serverId: owner.serverId,
-        certificate: await File(fixture.ca).readAsString(),
-      );
-      final cli = AgentClient.remote(profile);
+      final cli = AgentClient.remote(proxy.profile);
       addTearDown(cli.close);
       expect(
         (await cli.openLifecycleSession('Synthetic file import'))['status'],

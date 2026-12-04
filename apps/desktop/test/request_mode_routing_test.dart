@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_desktop/desktop_bootstrap.dart';
 import 'package:info_desktop/main.dart';
@@ -10,7 +11,7 @@ import 'package:info_desktop/storage_desktop_launcher.dart';
 import 'package:info_desktop/workspace/workspace_app.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
 import 'package:info_remote/agent_connection.dart';
-import 'package:info_remote/automatic_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/local_library_configuration.dart';
 import 'package:info_storage/info_storage.dart';
@@ -53,12 +54,27 @@ void main() {
     WorkspaceSource source() =>
         t.widget<WorkspaceApp>(find.byType(WorkspaceApp)).source;
     Future<AgentConnectionProfile> cliTarget() => ui.resolve(
-      () async => AgentConnectionProfile.read(
-        (await discoverAgentConnection(
-          environment: {'CHIYO_CONNECTION_DIRECTORY': root.path},
-        ))!,
-      ),
+      () async => (await discoverAppEndpoint(
+        environment: {'CHIYO_CONNECTION_DIRECTORY': root.path},
+      ))!.toLocalProfile(),
     );
+    Future<String> cliMode() async {
+      final profile = await cliTarget();
+      return ui.resolve(() async {
+        final client = AgentClient.remote(profile);
+        try {
+          final started = await client.execute({
+            'command': 'session-start',
+            'agentName': 'Mode check',
+            'chatLabel': 'mode check',
+          });
+          expect(started['status'], 'ok', reason: '$started');
+          return started['mode'] as String;
+        } finally {
+          client.close();
+        }
+      });
+    }
     Future<void> settings() async {
       await ui.tap('workspace-nav-settings');
       await ui.tap('settings-section-connection');
@@ -135,15 +151,9 @@ void main() {
         () => find.textContaining('服务器同步 ·').evaluate().isNotEmpty,
       );
       await approvals('NAS 待审批合成请求');
-      expect((await cliTarget()).isLocal, false);
-      expect(
-        (await ui.resolve(
-          () => AgentConnectionProfile.read(
-            File('${root.path}/agent-connection.json'),
-          ),
-        )).isLocal,
-        false,
-      );
+      expect((await cliTarget()).isLocal, true);
+      expect(await cliMode(), 'server');
+      expect(File('${root.path}/agent-connection.json').existsSync(), isFalse);
       expect(
         boot!.library!.service.owner.queryInbox(limit: 10).pendingCount,
         0,
@@ -224,14 +234,8 @@ void main() {
       expect(localProposals.items.any((row) => row.id == nasProposal), false);
 
       expect((await cliTarget()).isLocal, true);
-      expect(
-        (await ui.resolve(
-          () => AgentConnectionProfile.read(
-            File('${root.path}/agent-connection.json'),
-          ),
-        )).isLocal,
-        true,
-      );
+      expect(await cliMode(), 'local');
+      expect(File('${root.path}/agent-connection.json').existsSync(), isFalse);
       expect(
         (await ui.resolve(
           () => source().approvals.query(const WorkspaceApprovalQuery()),
@@ -251,7 +255,7 @@ void main() {
         () => find.textContaining('服务器同步 ·').evaluate().isNotEmpty,
       );
       await approvals('NAS 保留的待审批');
-      expect((await cliTarget()).isLocal, false);
+      expect(await cliMode(), 'server');
       expect(
         server.runtime.service.owner.queryInbox(limit: 10).pendingCount,
         1,
@@ -264,7 +268,7 @@ void main() {
         () => find.textContaining('服务器同步 ·').evaluate().isNotEmpty,
       );
       await approvals('NAS 保留的待审批');
-      expect((await cliTarget()).isLocal, false);
+      expect(await cliMode(), 'server');
       await ui.resolve(server.close);
       serverStopped = true;
       await ui.resolve(() async {
@@ -278,7 +282,7 @@ void main() {
       await ui.until(
         () => ui.key('workspace-storage-mode').evaluate().isNotEmpty,
       );
-      expect((await cliTarget()).isLocal, true);
+      expect(await cliMode(), 'local');
       expect(t.takeException(), isNull);
     } finally {
       await t.pumpWidget(const SizedBox());

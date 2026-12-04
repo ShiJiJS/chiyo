@@ -31,8 +31,9 @@ extension _InformationFileClient on AgentClient {
         throw const InformationFileFailure('unsupported_capability');
       }
       final action = (input['command'] as String).substring('file-'.length);
+      final profile = _remote?.profile ?? _local?.profile;
       if (fetching &&
-          _remote != null &&
+          profile != null &&
           deviceFileStateDirectory == null &&
           (capabilities['capabilities'] as List).contains(
             'information-device-delivery.v1',
@@ -56,7 +57,7 @@ extension _InformationFileClient on AgentClient {
           if (!fetching) 'deliveryId': input['deliveryId'],
         };
       }
-      if (_remote != null &&
+      if (profile != null &&
           result['status'] == 'ok' &&
           result['delivery'] is Map &&
           (result['delivery'] as Map)['deviceDelivery'] == true) {
@@ -69,7 +70,7 @@ extension _InformationFileClient on AgentClient {
         }
         if (directory != null) {
           final files = DeviceInformationFiles(
-            _remote.profile,
+            profile,
             directory,
             workerExecutable: _runtimeWorkerExecutable,
           );

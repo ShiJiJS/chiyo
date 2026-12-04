@@ -5,7 +5,6 @@ import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_cli/device_credential_batch_host.dart';
 import 'package:info_cli/installed_ego_browser.dart';
 import 'package:info_cli/private_device_state.dart';
@@ -13,6 +12,8 @@ import 'package:info_core/info_core.dart';
 import 'package:info_desktop/bundled_focused_fill.dart';
 import 'package:info_desktop/desktop_runtime.dart';
 import 'package:info_desktop/storage_desktop_launcher.dart';
+import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_workspace/approval_transport.dart';
@@ -87,30 +88,15 @@ void main() {
       WindowsPasswordReceiver? receiver;
       try {
         await ui.resolve(
-          () => AutomaticConnectionStore(appDirectory.path).publish(
+          () => AutomaticConnectionStore(appDirectory.path).publishOwner(
             ConnectionProfile(
               address: server.owner.address.toString(),
               token: server.token,
               serverId: server.owner.serverId,
               certificate: server.certificate,
             ).toJson(),
-            server.profiles.first,
           ),
         );
-        final opened = await ui.resolve(
-          () => server.agents.first.call('/session/lifecycle', {
-            'chatLabel': 'Synthetic Windows public batch integration',
-          }),
-        );
-        final context = ChiyoContext(
-          chatId: 'synthetic-windows-batch',
-          agentName: 'Synthetic Agent',
-          secret: opened['sessionSecret'] as String,
-          port: server.profiles.first.address.port,
-          connection: server.profiles.first,
-        );
-        final contextFile = File('${server.root.path}/chat/context.json');
-        await ui.resolve(() => context.saveNew(contextFile));
         final credentials = <String, String>{};
         for (final entry in secrets.entries) {
           credentials[entry.key] = await ui.resolve(
@@ -145,12 +131,28 @@ void main() {
           ),
         );
         await ui.until(() => platform.events != null);
+        final endpoint = (await ui.resolve(
+          () => AppEndpointStore(appDirectory.path).read(),
+        ))!;
+        final opened = await ui.resolve(() async {
+          final connection = AgentConnection(endpoint.toLocalProfile());
+          try {
+            return await connection.call('/session/start', {
+              'agentName': 'Synthetic Agent',
+              'chatLabel': 'Synthetic Windows public batch integration',
+              'externalChatId': 'synthetic-windows-batch',
+            });
+          } finally {
+            connection.close();
+          }
+        });
+        final sessionToken = opened['sessionToken'] as String;
         await ui.resolve(() async {
           for (var i = 0; i < 100; i++) {
             final result = await DeviceCredentialBatchClient(
-              server.profiles.first,
+              endpoint.toLocalProfile(),
               directory: appDirectory,
-            ).execute(context.secret, {'command': 'capabilities'});
+            ).execute(sessionToken, {'command': 'capabilities'});
             if (result['status'] == 'ok') return;
             await Future<void>.delayed(const Duration(milliseconds: 30));
           }
@@ -169,8 +171,9 @@ void main() {
             [...arguments, '--json'],
             environment: {
               ...cleanEnvironment,
-              'CHIYO_CONTEXT': contextFile.path,
+              'CHIYO_SESSION_TOKEN': sessionToken,
               'CHIYO_CONNECTION_DIRECTORY': appDirectory.path,
+              'CHIYO_STATE_DIR': '${server.root.path}/state',
             },
             includeParentEnvironment: false,
             stdoutEncoding: utf8,
@@ -438,8 +441,9 @@ void main() {
                   ],
                   environment: {
                     ...cleanEnvironment,
-                    'CHIYO_CONTEXT': contextFile.path,
+                    'CHIYO_SESSION_TOKEN': sessionToken,
                     'CHIYO_CONNECTION_DIRECTORY': appDirectory.path,
+                    'CHIYO_STATE_DIR': '${server.root.path}/state',
                   },
                   includeParentEnvironment: false,
                   stdoutEncoding: utf8,
@@ -464,19 +468,19 @@ void main() {
               expect(positive && plain, true);
               await ui.resolve(() => platform.events!(DesktopEvent.quit));
               expect(platform.terminated, true);
-              final endpoint = await ui.resolve(
+              final hostEndpoint = await ui.resolve(
                 () => readPrivateDeviceState(
                   File(
                     '${appDirectory.path}/credential-batch-host/endpoint.json',
                   ),
                 ),
               );
-              expect(endpoint!['phase'], 'closed');
+              expect(hostEndpoint!['phase'], 'closed');
               final denied = await ui.resolve(
                 () => DeviceCredentialBatchClient(
-                  server.profiles.first,
+                  endpoint.toLocalProfile(),
                   directory: appDirectory,
-                ).execute(context.secret, {'command': 'capabilities'}),
+                ).execute(sessionToken, {'command': 'capabilities'}),
               );
               expect(denied['status'], 'service_unavailable');
               finished = true;

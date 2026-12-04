@@ -1,10 +1,7 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:info_core/agent_server.dart';
+import 'dart:math';
 import 'package:info_core/info_core.dart';
-import 'package:info_server/agent_devices.dart';
-import 'package:info_server/agent_gateway.dart';
 import 'package:info_server/mounted_database_key_store.dart';
 import 'package:info_server/online_server.dart';
 import 'package:info_server/server_configuration.dart';
@@ -12,39 +9,36 @@ import 'package:info_storage/info_storage.dart';
 import 'package:test/test.dart';
 import 'support/tls_fixture.dart';
 
-class DelayedReadProtocol extends AgentProtocol {
-  DelayedReadProtocol(super.agent);
-  final entered = Completer<void>(), release = Completer<void>();
-  @override
-  Future<Map<String, Object?>> dispatch(
-    String path,
-    Map<String, dynamic> body,
-  ) async {
-    final result = await super.dispatch(path, body);
-    if (path == '/read') {
-      entered.complete();
-      await release.future;
-    }
-    return result;
-  }
-}
-
 void main() {
   late Directory root;
   late EncryptedInformationRepository repo;
   late InformationService service;
   late OnlineInformationRuntime runtime;
-  late AgentDeviceRegistry devices;
+  late DatabaseKeyStore keyStore;
+  late String ownerToken;
   setUp(() async {
     root = await Directory.systemTemp.createTemp('chiyo-agent-gateway-');
-    await initializeServerSecrets('${root.path}/secrets');
+    if (Platform.isWindows) {
+      keyStore = WindowsDatabaseKeyStore(
+        '${root.path}/fixture-key.dpapi',
+        privateFile: true,
+      );
+      ownerToken = base64Url
+          .encode(List.generate(32, (_) => Random.secure().nextInt(256)))
+          .replaceAll('=', '');
+    } else {
+      await initializeServerSecrets('${root.path}/secrets');
+      keyStore = MountedDatabaseKeyStore('${root.path}/secrets/database.key');
+      ownerToken = base64Url
+          .encode(await File('${root.path}/secrets/owner.token').readAsBytes())
+          .replaceAll('=', '');
+    }
     repo = await EncryptedInformationRepository.openOnline(
       '${root.path}/data',
-      MountedDatabaseKeyStore('${root.path}/secrets/database.key'),
+      keyStore,
     );
     runtime = await OnlineInformationRuntime.open(repository: repo);
     service = runtime.service;
-    devices = AgentDeviceRegistry(repo);
   });
   tearDown(() async {
     await runtime.close();
@@ -53,7 +47,7 @@ void main() {
   });
 
   test(
-    'HTTPS Agent requests use only approved fields on the original device',
+    'HTTPS /v1/owner/agent/* requires Owner auth, drops /v1/agent/* and /v1/owner/devices, and survives restart',
     () async {
       final fixture = await createTlsFixture(root);
       final tls = SecurityContext()
@@ -61,12 +55,8 @@ void main() {
         ..usePrivateKey(fixture.privateKey);
       final trust = SecurityContext(withTrustedRoots: false)
         ..setTrustedCertificates(fixture.ca);
-      final ownerToken = base64Url
-          .encode(await File('${root.path}/secrets/owner.token').readAsBytes())
-          .replaceAll('=', '');
       var server = await OnlineServer.start(
         runtime: runtime,
-        devices: devices,
         tls: tls,
         ownerToken: ownerToken,
         serverId: 'synthetic-agent-gateway',
@@ -82,16 +72,21 @@ void main() {
         Map<String, Object?> body, {
         String? origin,
         String? serverId,
+        String method = 'POST',
       }) async {
-        final request = await client.postUrl(
+        final request = await client.openUrl(
+          method,
           Uri.parse('https://127.0.0.1:${server.port}$path'),
         );
         request.headers.set('authorization', 'Bearer $token');
         if (origin != null) request.headers.set('origin', origin);
-        if (serverId != null)
+        if (serverId != null) {
           request.headers.set('x-chiyo-server-id', serverId);
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
+        }
+        if (method == 'POST') {
+          request.headers.contentType = ContentType.json;
+          request.write(jsonEncode(body));
+        }
         final response = await request.close();
         return (
           response.statusCode,
@@ -100,93 +95,97 @@ void main() {
         );
       }
 
-      final item = await service.owner
-          .createInformation('Synthetic server', 'Public purpose', [
-            const FieldInput(
-              'Address',
-              'Public field description',
-              'PRIVATE_SELECTED',
-            ),
-            const FieldInput('Other', '', 'PRIVATE_UNSELECTED'),
-          ]);
-      final a = await devices.enroll('a', 'Synthetic device A');
-      final b = await devices.enroll('b', 'Synthetic device B');
+      final item = await service.owner.createInformation(
+        'Synthetic server',
+        'Public purpose',
+        [
+          const FieldInput(
+            'Address',
+            'Public field description',
+            'PRIVATE_SELECTED',
+          ),
+          const FieldInput('Other', '', 'PRIVATE_UNSELECTED'),
+        ],
+      );
+
       Future<(int, Map<String, dynamic>)> agent(
         String token,
         String path,
         Map<String, Object?> body,
-      ) => call(token, '/v1/agent$path', body);
-      expect((await agent(ownerToken, '/catalog', {})).$1, 401);
+      ) => call(token, '/v1/owner/agent$path', body);
+
+      // Unauthenticated and old CLI-direct /v1/agent/* and /v1/owner/devices are rejected.
       expect((await agent('invalid', '/catalog', {})).$1, 401);
+      expect((await call(ownerToken, '/v1/agent/catalog', {})).$1, 404);
+      expect(
+        (await call(ownerToken, '/v1/owner/devices', {}, method: 'GET')).$1,
+        404,
+      );
       expect(
         (await call(
-          a.bearer,
-          '/v1/agent/catalog',
+          ownerToken,
+          '/v1/owner/agent/catalog',
           {},
           origin: 'https://untrusted.invalid',
         )).$1,
         401,
       );
       expect(
-        (await call(a.bearer, '/v1/agent/session', {
+        (await call(ownerToken, '/v1/owner/agent/session/start', {
           'chatLabel': 'Wrong host',
         }, serverId: 'another-host')).$1,
         409,
       );
       expect(service.owner.sessions, isEmpty);
-      final catalog = await agent(a.bearer, '/catalog', {});
+
+      final catalog = await agent(ownerToken, '/catalog', {});
       expect(catalog.$1, 200);
       expect(jsonEncode(catalog.$2), contains('Public purpose'));
       expect(jsonEncode(catalog.$2), isNot(contains('PRIVATE_')));
-      final capabilities = await agent(a.bearer, '/capabilities', {});
+
+      final capabilities = await agent(ownerToken, '/capabilities', {});
       expect(
         capabilities.$2['capabilities'],
-        contains('agent-device-binding.v1'),
+        isNot(contains('agent-device-binding.v1')),
       );
       expect(
         capabilities.$2['capabilities'],
         contains('credential-use-reuse.v1'),
       );
-      expect((await agent(a.bearer, '/approve', {})).$1, 409);
-      expect(
-        (await call(a.bearer, '/v1/owner/devices', {
-          'operationId': 'evil',
-          'name': 'evil',
-        })).$1,
-        401,
-      );
-      final opened = (await agent(a.bearer, '/session/lifecycle', {
+      expect((await agent(ownerToken, '/approve', {})).$1, 409);
+
+      final opened = (await agent(ownerToken, '/session/start', {
+        'agentName': 'Test Agent',
         'chatLabel': 'Synthetic chat A',
       })).$2;
-      final session = opened['sessionSecret'] as String;
+      final session = opened['sessionToken'] as String;
       expect(
-        (await agent(b.bearer, '/session/check', {
-          'sessionSecret': session,
-        })).$1,
-        401,
+        (await agent(ownerToken, '/session/check', {
+          'sessionToken': session,
+        })).$2['agentName'],
+        'Test Agent',
       );
-      expect(
-        (await agent(b.bearer, '/session/end', {
-          'endCapability': opened['endCapability'],
-        })).$1,
-        401,
-      );
+
       final requestBody = {
-        'sessionSecret': session,
+        'sessionToken': session,
         'operationId': 'request-once',
         'purpose': 'Synthetic partial read',
         'fields': [
           for (final f in item.fields) {'itemId': item.id, 'fieldId': f.id},
         ],
       };
-      final requested = await agent(a.bearer, '/request', requestBody);
+      final requested = await agent(ownerToken, '/request', requestBody);
       expect(requested.$1, 200);
       final requestId = requested.$2['requestId'] as String;
-      expect((await agent(a.bearer, '/request', requestBody)).$2, requested.$2);
-      expect(service.owner.requests, hasLength(1));
-      final claimBody = {'sessionSecret': session, 'requestId': requestId};
       expect(
-        (await agent(a.bearer, '/claim', claimBody)).$2['error'],
+        (await agent(ownerToken, '/request', requestBody)).$2,
+        requested.$2,
+      );
+      expect(service.owner.requests, hasLength(1));
+
+      final claimBody = {'sessionToken': session, 'requestId': requestId};
+      expect(
+        (await agent(ownerToken, '/claim', claimBody)).$2['error'],
         'pending',
       );
       final command = InformationApprovalCommand(
@@ -200,117 +199,56 @@ void main() {
       );
       await runtime.run(() => service.owner.decideInformationRequest(command));
       await runtime.run(() => service.owner.decideInformationRequest(command));
-      final grant = (await agent(a.bearer, '/claim', claimBody)).$2;
+      final grant = (await agent(ownerToken, '/claim', claimBody)).$2;
       expect(grant['status'], 'ok');
-      expect((await agent(a.bearer, '/claim', claimBody)).$2, grant);
+      expect((await agent(ownerToken, '/claim', claimBody)).$2, grant);
+
       final readBody = {
         'token': grant['token'],
         'itemId': item.id,
         'fieldId': item.fields.first.id,
       };
-      expect((await agent(b.bearer, '/read', readBody)).$1, 401);
       expect(
-        (await agent(a.bearer, '/read', {
+        (await agent(ownerToken, '/read', {
           ...readBody,
           'fieldId': item.fields.last.id,
         })).$1,
         401,
       );
       expect(
-        (await agent(a.bearer, '/read', readBody)).$2['value'],
+        (await agent(ownerToken, '/read', readBody)).$2['value'],
         'PRIVATE_SELECTED',
       );
-      // Recreate every host object over the same encrypted volume. No in-memory
-      // service, device registry or gateway can account for the resumed proof.
+
+      // Reopen server over the same encrypted volume and verify session & grant survive.
       await server.close();
       await runtime.close();
       await repo.close();
       repo = await EncryptedInformationRepository.openOnline(
         '${root.path}/data',
-        MountedDatabaseKeyStore('${root.path}/secrets/database.key'),
+        keyStore,
       );
       runtime = await OnlineInformationRuntime.open(repository: repo);
       service = runtime.service;
-      devices = AgentDeviceRegistry(repo);
       server = await OnlineServer.start(
         runtime: runtime,
-        devices: devices,
         tls: tls,
         ownerToken: ownerToken,
         serverId: 'synthetic-agent-gateway',
       );
-      expect((await agent(a.bearer, '/claim', claimBody)).$2, grant);
+      expect((await agent(ownerToken, '/claim', claimBody)).$2, grant);
       expect(
-        (await agent(a.bearer, '/read', readBody)).$2['value'],
+        (await agent(ownerToken, '/read', readBody)).$2['value'],
         'PRIVATE_SELECTED',
       );
       expect(
-        (await agent(a.bearer, '/session/end', {
-          'endCapability': opened['endCapability'],
+        (await agent(ownerToken, '/session/close', {
+          'sessionToken': session,
         })).$1,
         200,
       );
-      expect((await agent(a.bearer, '/read', readBody)).$1, 401);
-      await devices.revoke('revoke-a', a.identity.id);
-      expect((await agent(a.bearer, '/catalog', {})).$1, 401);
-      expect((await agent(b.bearer, '/catalog', {})).$1, 200);
+      expect((await agent(ownerToken, '/read', readBody)).$1, 401);
       expect(repo.grantHistory, hasLength(1));
-    },
-  );
-
-  test(
-    'device revocation while a read is in flight withholds its result',
-    () async {
-      final item = await service.owner.createInformation('Synthetic', '', [
-        const FieldInput('Body', '', 'PRIVATE'),
-      ]);
-      final protocol = DelayedReadProtocol(service.agent);
-      final gateway = AgentGateway(protocol, devices);
-      final a = await devices.enroll('a', 'Synthetic');
-      final opened = await gateway.dispatch(a.bearer, '/session/lifecycle', {
-        'chatLabel': 'Synthetic',
-      });
-      final request = await gateway.dispatch(a.bearer, '/request', {
-        'sessionSecret': opened['sessionSecret'],
-        'purpose': 'Synthetic read',
-        'fields': [
-          {'itemId': item.id, 'fieldId': item.fields.single.id},
-        ],
-      });
-      await service.owner.decideInformationRequest(
-        InformationApprovalCommand(
-          operationId: 'approval',
-          requestId: request['requestId'] as String,
-          action: InformationApprovalAction.approve,
-          reviewToken: 'a' * 64,
-          commandDigest: 'b' * 64,
-          fields: [FieldRef(item.id, item.fields.single.id)],
-          itemVersions: {item.id: item.version},
-        ),
-      );
-      final grant = await gateway.dispatch(a.bearer, '/claim', {
-        'sessionSecret': opened['sessionSecret'],
-        'requestId': request['requestId'],
-      });
-      final reading = gateway.dispatch(a.bearer, '/read', {
-        'token': grant['token'],
-        'itemId': item.id,
-        'fieldId': item.fields.single.id,
-      });
-      final rejected = expectLater(
-        reading,
-        throwsA(
-          isA<AccessFailure>().having(
-            (e) => e.status,
-            'status',
-            'unauthorized',
-          ),
-        ),
-      );
-      await protocol.entered.future;
-      await devices.revoke('revoke-during-read', a.identity.id);
-      protocol.release.complete();
-      await rejected;
     },
   );
 }

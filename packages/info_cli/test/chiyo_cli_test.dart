@@ -1,11 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_cli/chiyo_command_line.dart';
-import 'package:info_core/info_core.dart';
 import 'package:info_core/agent_server.dart';
-import 'package:info_remote/agent_connection.dart';
+import 'package:info_core/info_core.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:test/test.dart';
 import '../../info_core/test/fixtures/ssh_session_fixture.dart'
     show knownHostBytes;
@@ -23,7 +22,7 @@ void main() {
           ['proposals', 'show'],
         ]) {
           final parsed = grammar.parse([
-            '--context',
+            '--session',
             id,
             ...path,
             id,
@@ -31,7 +30,7 @@ void main() {
             '--json',
           ]);
           expect(parsed.options.rest, [id]);
-          expect(parsed.root['context'], id);
+          expect(parsed.root['session'], id);
           expect(parsed.json, true);
           if (path.last == 'wait') expect(parsed.options['timeout'], '0');
         }
@@ -41,7 +40,8 @@ void main() {
       }
     },
   );
-  test('all help levels work with no context, files, App or stdin', () async {
+
+  test('all help levels work with no session, files, App or stdin', () async {
     final neverRead = Stream<List<int>>.error(
       StateError('stdin must not be read'),
     );
@@ -57,12 +57,16 @@ void main() {
       ['chat', 'start', '--help'],
     ]) {
       final result = await ChiyoCli(
-        environment: {'CHIYO_CONTEXT': '/missing/private.json'},
+        environment: {
+          'CHIYO_SESSION_TOKEN': 'secret-session-token-do-not-echo',
+          'CHIYO_CONNECTION_DIRECTORY': '/missing/endpoint',
+        },
         input: neverRead,
       ).run(args);
       expect(result.exitCode, 0);
       expect(result.help, contains('用法：chiyo'));
-      expect(result.render(), isNot(contains('/missing/private.json')));
+      expect(result.render(), isNot(contains('secret-session-token-do-not-echo')));
+      expect(result.render(), isNot(contains('/missing/endpoint')));
     }
     final json = await ChiyoCli(
       environment: {},
@@ -103,37 +107,53 @@ void main() {
   });
 
   test(
-    'chat setup rejects a mismatched host identity before connecting or writing an unusable context',
+    'reports app_not_running when Chiyo App is absent or its endpoint is dead',
     () async {
-      final root = await Directory.systemTemp.createTemp('chiyo-host-context-');
+      final root = await Directory.systemTemp.createTemp('chiyo-no-app-');
       addTearDown(() => root.delete(recursive: true));
-      for (final variable in ['CODEX_THREAD_ID', 'CHIYO_CHAT_ID']) {
-        final target = File('${root.path}/$variable/context.json');
-        final result =
-            await ChiyoCli(environment: {variable: 'actual-current-chat'}).run([
-              'chat',
-              'start',
-              '--agent',
-              'Trial Agent',
-              '--id',
-              'different-chat',
-              '--label',
-              'New chat',
-              '--context-out',
-              target.path,
-              '--connection',
-              '${root.path}/missing-profile.json',
-              '--json',
-            ]);
-        expect(result.exitCode, 2, reason: result.render());
-        expect((result.output['error'] as Map)['code'], 'invalid_usage');
-        expect((result.output['error'] as Map)['message'], contains('尚未创建聊天'));
-        expect(
-          (result.output['error'] as Map)['message'],
-          isNot(contains('actual-current-chat')),
-        );
-        expect(await target.parent.exists(), false);
-      }
+      final env = {
+        'CHIYO_CONNECTION_DIRECTORY': '${root.path}/endpoint',
+        'CHIYO_STATE_DIR': '${root.path}/state',
+      };
+      final missing = await ChiyoCli(environment: env).run([
+        'chat',
+        'start',
+        '--agent',
+        'Trial Agent',
+        '--label',
+        'No app running',
+        '--json',
+      ]);
+      expect(missing.exitCode, 3, reason: missing.render());
+      expect((missing.output['error'] as Map)['code'], 'app_not_running');
+
+      final probe = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final deadPort = probe.port;
+      await probe.close(force: true);
+      await AppEndpointStore('${root.path}/endpoint').publish(
+        AppEndpoint(
+          port: deadPort,
+          pid: pid,
+          token: '${'A' * 22}.${'B' * 43}',
+          libraryId: 'dead-library-123456',
+        ),
+      );
+      final dead = await ChiyoCli(environment: env).run([
+        'chat',
+        'start',
+        '--agent',
+        'Trial Agent',
+        '--label',
+        'Dead app',
+        '--json',
+      ]);
+      expect(dead.exitCode, 3, reason: dead.render());
+      expect((dead.output['error'] as Map)['code'], 'app_not_running');
+      final contextFiles = await root
+          .list(recursive: true)
+          .where((entity) => entity.path.endsWith('context.json'))
+          .toList();
+      expect(contextFiles, isEmpty);
     },
   );
 
@@ -142,13 +162,14 @@ void main() {
     late InformationService service;
     late MemoryInformationRepository repository;
     late AgentServer server;
-    late File contextFile;
-    late ChiyoContext context;
-    late AgentConnectionProfile profile;
-    late String profilePath;
+    late Map<String, String> baseEnv;
+    late String sessionToken;
+    late String appToken;
+    late String libraryId;
     Future<ChiyoRunResult> call(List<String> args) => ChiyoCli(
-      environment: {'CHIYO_CONTEXT': contextFile.path},
+      environment: {...baseEnv, 'CHIYO_SESSION_TOKEN': sessionToken},
     ).run([...args, '--json']);
+
     setUp(() async {
       root = await Directory.systemTemp.createTemp('chiyo-cli-');
       repository = MemoryInformationRepository([
@@ -157,24 +178,27 @@ void main() {
         ]),
       ]);
       service = InformationService(repository: repository);
-      final token = '${'A' * 22}.${'B' * 43}';
-      const library = 'synthetic-library-1234';
+      appToken = '${'A' * 22}.${'B' * 43}';
+      libraryId = 'synthetic-library-1234';
       server = await AgentServer.start(
         service.agent,
         port: 0,
-        connectionToken: token,
-        libraryId: library,
+        connectionToken: appToken,
+        libraryId: libraryId,
       );
-      profile = AgentConnectionProfile.local(
-        port: server.port,
-        deviceToken: token,
-        libraryId: library,
+      await AppEndpointStore('${root.path}/endpoint').publish(
+        AppEndpoint(
+          port: server.port,
+          pid: pid,
+          token: appToken,
+          libraryId: libraryId,
+        ),
       );
-      profilePath = (await profile.saveIn(
-        Directory('${root.path}/profile'),
-      )).path;
-      contextFile = File('${root.path}/chat/context.json');
-      final opened = await ChiyoCli(environment: {}).run([
+      baseEnv = {
+        'CHIYO_CONNECTION_DIRECTORY': '${root.path}/endpoint',
+        'CHIYO_STATE_DIR': '${root.path}/state',
+      };
+      final opened = await ChiyoCli(environment: baseEnv).run([
         'chat',
         'start',
         '--agent',
@@ -183,18 +207,22 @@ void main() {
         'current-chat',
         '--label',
         'CLI trial',
-        '--connection',
-        profilePath,
-        '--context-out',
-        contextFile.path,
         '--json',
       ]);
       expect(opened.exitCode, 0, reason: opened.render());
-      context = await ChiyoContext.load(contextFile, environment: {});
-      expect(opened.render(), isNot(contains(context.secret)));
-      expect(opened.render(), isNot(contains(context.endCapability!)));
-      expect(opened.render(), isNot(contains(contextFile.path)));
-      expect(opened.render(), isNot(contains(token)));
+      final data = opened.output['data'] as Map;
+      sessionToken = data['sessionToken'] as String;
+      expect(sessionToken, isNotEmpty);
+      expect(data['chatId'], 'current-chat');
+      expect(data['agentName'], 'Independent Agent');
+      expect(data['mode'], 'local');
+      expect(data['approvalLocation'], 'local-app');
+      expect(opened.render(), isNot(contains(appToken)));
+      final contextFiles = await root
+          .list(recursive: true)
+          .where((entity) => entity.path.endsWith('context.json'))
+          .toList();
+      expect(contextFiles, isEmpty);
     });
     tearDown(() async {
       await server.close();
@@ -205,12 +233,13 @@ void main() {
     test(
       'SSH template submits separate display fields and rejects mixed input',
       () async {
+        final serverPort = server.port;
         await server.close();
         server = await AgentServer.start(
           service.agent,
-          port: profile.address.port,
-          connectionToken: profile.deviceToken,
-          libraryId: profile.serverId,
+          port: serverPort,
+          connectionToken: appToken,
+          libraryId: libraryId,
           enableCredentialBatches: true,
         );
         await service.owner.configureSshKnownHosts(
@@ -281,31 +310,6 @@ void main() {
     );
 
     test(
-      'an existing private context from another host chat reports the mismatch without exposing either identity or changing it',
-      () async {
-        final before = await contextFile.readAsBytes();
-        final result = await ChiyoCli(
-          environment: {
-            'CHIYO_CONTEXT': contextFile.path,
-            'CHIYO_CHAT_ID': 'another-current-host-chat',
-          },
-        ).run(['connection', 'show', '--json']);
-        expect(result.exitCode, 3, reason: result.render());
-        expect((result.output['error'] as Map)['code'], 'context_mismatch');
-        for (final value in [
-          context.secret,
-          context.chatId,
-          'another-current-host-chat',
-          contextFile.path,
-        ]) {
-          expect(result.render(), isNot(contains(value)));
-        }
-        expect(await contextFile.readAsBytes(), before);
-        expect(service.owner.requests, isEmpty);
-      },
-    );
-
-    test(
       'an unavailable program capability is a connection/capability failure, not invalid user input',
       () async {
         final result = await call([
@@ -326,9 +330,20 @@ void main() {
     test(
       'queries own requests, preserves wait semantics and finds lost submit IDs',
       () async {
-        final request = service.agent.request(context.secret, 'read host', [
-          const FieldRef('demo-server', 'host'),
-        ], operationId: 'recover-submit');
+        final created = await call([
+          'access',
+          'request',
+          '--item',
+          'demo-server',
+          '--field',
+          'host',
+          '--purpose',
+          'read host',
+          '--operation',
+          'recover-submit',
+        ]);
+        expect(created.exitCode, 0, reason: created.render());
+        final requestId = (created.output['data'] as Map)['requestId'] as String;
         final stranger = service.agent.openSession('CLI trial');
         final other = service.agent.request(stranger, 'other chat', [
           const FieldRef('demo-server', 'host'),
@@ -343,32 +358,32 @@ void main() {
         ]);
         expect(list.exitCode, 0);
         final rows = (list.output['data'] as Map)['records'] as List;
-        expect(rows.single['id'], request.id);
+        expect(rows.single['id'], requestId);
         expect(list.render(), isNot(contains(other.id)));
         final wait = await call([
           'requests',
           'wait',
-          request.id,
+          requestId,
           '--timeout',
           '0',
         ]);
         expect(wait.exitCode, 6, reason: wait.render());
         expect(
-          service.agent.status(context.secret, request.id)['status'],
-          'pending',
+          service.owner.requests.singleWhere((r) => r.id == requestId).state,
+          AccessRequestState.pending,
         );
         final operations = await call([
           'operations',
           'list',
           '--request',
-          request.id,
+          requestId,
         ]);
         expect(
           ((operations.output['data'] as Map)['records'] as List).single['id'],
           'recover-submit',
         );
-        service.owner.deny(request.id);
-        final denied = await call(['requests', 'show', request.id]);
+        service.owner.deny(requestId);
+        final denied = await call(['requests', 'show', requestId]);
         expect(denied.exitCode, 0);
         expect(denied.output['ok'], true);
         expect((denied.output['data'] as Map)['status'], 'denied');
@@ -381,28 +396,44 @@ void main() {
     );
 
     test(
-      'host-independent context stays bound and cannot be recovered by a public ID',
+      'sessionToken drives chat lifecycle and zero context.json files are written',
       () async {
-        final status = await call(['connection', 'show']);
-        expect(status.exitCode, 0);
+        final status = await ChiyoCli(environment: baseEnv).run([
+          '--session',
+          sessionToken,
+          'connection',
+          'show',
+          '--json',
+        ]);
+        expect(status.exitCode, 0, reason: status.render());
         expect((status.output['data'] as Map)['mode'], 'local');
+
+        final shown = await call(['chat', 'show']);
+        expect(shown.exitCode, 0, reason: shown.render());
+        expect((shown.output['data'] as Map)['chatId'], 'current-chat');
+        expect((shown.output['data'] as Map)['agentName'], 'Independent Agent');
+
+        final catalog = await call(['catalog', 'list']);
+        expect(catalog.exitCode, 0, reason: catalog.render());
+
         final missing = await ChiyoCli(
-          environment: {'CODEX_THREAD_ID': 'current-chat'},
+          environment: baseEnv,
         ).run(['requests', 'list', '--json']);
         expect(missing.exitCode, 3);
-        expect((missing.output['error'] as Map)['code'], 'context_required');
-        final mismatched = await ChiyoCli(
-          environment: {
-            'CHIYO_CONTEXT': contextFile.path,
-            'CHIYO_CHAT_ID': 'another-chat',
-          },
-        ).run(['requests', 'list', '--json']);
-        expect(mismatched.exitCode, 3);
+        expect((missing.output['error'] as Map)['code'], 'session_required');
+
         final ended = await call(['chat', 'end']);
-        expect(ended.exitCode, 0);
+        expect(ended.exitCode, 0, reason: ended.render());
         expect((await call(['connection', 'show'])).exitCode, 3);
+
+        final contextFiles = await root
+            .list(recursive: true)
+            .where((entity) => entity.path.endsWith('context.json'))
+            .toList();
+        expect(contextFiles, isEmpty);
       },
     );
+
     test(
       'access flags and business stdin persist before send and recover the original request without renewal',
       () async {
@@ -451,7 +482,7 @@ void main() {
         );
         final stdinRequest =
             await ChiyoCli(
-              environment: {'CHIYO_CONTEXT': contextFile.path},
+              environment: {...baseEnv, 'CHIYO_SESSION_TOKEN': sessionToken},
               input: Stream.value(
                 utf8.encode(
                   jsonEncode({
@@ -478,7 +509,7 @@ void main() {
         expect(service.owner.requests, hasLength(2));
         final invalid =
             await ChiyoCli(
-              environment: {'CHIYO_CONTEXT': contextFile.path},
+              environment: {...baseEnv, 'CHIYO_SESSION_TOKEN': sessionToken},
               input: Stream.value(
                 utf8.encode('{"fields":[],"password":"SYNTHETIC-NO-ECHO"}'),
               ),
@@ -548,49 +579,29 @@ void main() {
     );
 
     test(
-      'new context cannot overwrite a previous chat or chmod a general directory',
+      'starting a second chat issues a distinct sessionToken without overwriting state',
       () async {
-        final original = await contextFile.readAsBytes();
-        final result = await ChiyoCli(environment: {}).run([
+        final second = await ChiyoCli(environment: baseEnv).run([
           'chat',
           'start',
           '--agent',
           'Other',
           '--id',
-          'other',
+          'other-chat',
           '--label',
           'Other',
-          '--connection',
-          profilePath,
-          '--context-out',
-          contextFile.path,
           '--json',
         ]);
-        expect(result.exitCode, 2);
-        expect(await contextFile.readAsBytes(), original);
-        if (!Platform.isWindows) {
-          final public = await Directory('${root.path}/general').create();
-          await Process.run('/bin/chmod', ['755', public.path]);
-          final target = File('${public.path}/context.json');
-          final attempt = await ChiyoCli(environment: {}).run([
-            'chat',
-            'start',
-            '--agent',
-            'Other',
-            '--id',
-            'other',
-            '--label',
-            'Other',
-            '--connection',
-            profilePath,
-            '--context-out',
-            target.path,
-            '--json',
-          ]);
-          expect(attempt.exitCode, 3);
-          expect(await target.exists(), false);
-          expect((await public.stat()).mode & 0x3f, 0x2d);
-        }
+        expect(second.exitCode, 0, reason: second.render());
+        final secondToken =
+            (second.output['data'] as Map)['sessionToken'] as String;
+        expect(secondToken, isNot(sessionToken));
+        final firstShown = await call(['chat', 'show']);
+        expect((firstShown.output['data'] as Map)['chatId'], 'current-chat');
+        final secondShown = await ChiyoCli(
+          environment: {...baseEnv, 'CHIYO_SESSION_TOKEN': secondToken},
+        ).run(['chat', 'show', '--json']);
+        expect((secondShown.output['data'] as Map)['chatId'], 'other-chat');
       },
     );
 
@@ -650,7 +661,10 @@ void main() {
       final result = await Process.run(
         Platform.resolvedExecutable,
         ['run', 'bin/chiyo.dart', '--json', 'requests', 'list'],
-        environment: {'CHIYO_CONTEXT': '', 'CODEX_THREAD_ID': ''},
+        environment: {
+          'CHIYO_SESSION_TOKEN': '',
+          'CHIYO_CONNECTION_DIRECTORY': '',
+        },
         stdoutEncoding: utf8,
         stderrEncoding: utf8,
       );
@@ -659,7 +673,7 @@ void main() {
       final output = jsonDecode(result.stdout as String) as Map;
       expect(output['schemaVersion'], 1);
       expect(output['ok'], false);
-      expect((output['error'] as Map)['code'], 'context_required');
+      expect((output['error'] as Map)['code'], 'session_required');
     },
   );
 }

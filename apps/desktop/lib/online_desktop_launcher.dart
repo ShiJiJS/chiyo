@@ -1,7 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'package:info_core/agent_server.dart';
+import 'package:info_core/info_core.dart';
 import 'package:info_core/macos_desktop_control.dart';
 import 'package:flutter/material.dart';
+import 'package:info_cli/credential_execution_host.dart';
+import 'package:info_cli/macos_bundled_tools.dart';
+import 'package:info_cli/windows_bundled_tools.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/owner_client.dart';
 import 'workspace/remote_workspace_source.dart';
@@ -71,6 +79,99 @@ class _OnlineDesktopLauncherState extends State<OnlineDesktopLauncher> {
   String? _desktopObservation;
   DateTime? _lastOwnerMaintenance;
   Future<void>? _ownerMaintenance;
+  InformationService? _hubService;
+  AgentServer? _hubServer;
+  CredentialExecutionHost? _hubExecutions;
+  AppEndpoint? _hubEndpoint;
+
+  String _hubTokenSegment(int length) => base64Url
+      .encode(List.generate(length, (_) => Random.secure().nextInt(256)))
+      .replaceAll('=', '');
+
+  Future<void> _startHub(RemoteWorkspaceSource source) async {
+    if (_hubServer != null) {
+      _hubServer!.upstreamHandler = (path, body) => source.client.forwardAgent(
+        path,
+        body,
+        deviceId: 'online-${source.client.serverId}',
+      );
+      _hubServer!.modeInfo = () => (
+        mode: 'server',
+        approvalLocation: 'server',
+        libraryId: source.client.serverId,
+      );
+      return;
+    }
+    final profiles = widget.profiles;
+    if (profiles is! PrivateConnectionProfileStore) return;
+    final service = _hubService = InformationService.fictional();
+    final token = '${_hubTokenSegment(16)}.${_hubTokenSegment(32)}';
+    final server = await AgentServer.start(
+      service.agent,
+      port: 0,
+      connectionToken: token,
+      libraryId: source.client.serverId,
+      enableReusableCredentialUse: Platform.isWindows || Platform.isMacOS,
+      enableFocusedFill: Platform.isWindows || Platform.isMacOS,
+      enableInformationFiles: Platform.isWindows || Platform.isMacOS,
+      enableCredentialBatches: Platform.isWindows || Platform.isMacOS,
+      credentialTools: Platform.isWindows
+          ? WindowsBundledTools().read
+          : Platform.isMacOS
+          ? MacBundledTools().read
+          : null,
+      modeInfo: () => (
+        mode: 'server',
+        approvalLocation: 'server',
+        libraryId: source.client.serverId,
+      ),
+      upstreamHandler: (path, body) => source.client.forwardAgent(
+        path,
+        body,
+        deviceId: 'online-${source.client.serverId}',
+      ),
+      credentialExecutionHandler: (session, input) {
+        final host = _hubExecutions;
+        return host == null
+            ? Future.value(
+                Map<String, dynamic>.from(
+                  const CredentialUseFailure('service_unavailable').toJson(),
+                ),
+              )
+            : host.execute(session, input);
+      },
+    );
+    _hubServer = server;
+    final endpoint = _hubEndpoint = AppEndpoint(
+      port: server.port,
+      pid: pid,
+      token: token,
+      libraryId: source.client.serverId,
+    );
+    _hubExecutions = CredentialExecutionHost(
+      port: server.port,
+      connection: endpoint.toLocalProfile(),
+      workerExecutable:
+          '${File(Platform.resolvedExecutable).parent.path}/info-runtime-worker${Platform.isWindows ? '.exe' : ''}',
+    );
+    await AppEndpointStore(profiles.directory).publish(endpoint);
+  }
+
+  Future<void> _stopHub() async {
+    final endpoint = _hubEndpoint;
+    _hubEndpoint = null;
+    if (endpoint != null && widget.profiles is PrivateConnectionProfileStore) {
+      await AppEndpointStore(
+        (widget.profiles as PrivateConnectionProfileStore).directory,
+      ).clearIfOwned(endpoint);
+    }
+    _hubExecutions?.close();
+    _hubExecutions = null;
+    await _hubServer?.close();
+    _hubServer = null;
+    await _hubService?.close();
+    _hubService = null;
+  }
   @override
   void initState() {
     super.initState();
@@ -311,6 +412,7 @@ class _OnlineDesktopLauncherState extends State<OnlineDesktopLauncher> {
       await _settleWorkspaceFrame();
       if (old != null) unawaited(old.dispose().catchError((Object _) {}));
       if (!mounted || _desktop.quitting) return;
+      await _startHub(candidate);
       unawaited(_desktop.bind(candidate));
       _connectionTimer?.cancel();
       _connectionTimer = Timer.periodic(
@@ -467,6 +569,7 @@ class _OnlineDesktopLauncherState extends State<OnlineDesktopLauncher> {
   }
 
   Future<void> _closeForExit() async {
+    await _stopHub();
     await widget.closeDeviceFocusedFillHost?.call();
     _connectionTimer?.cancel();
     _syncTimer?.cancel();
@@ -493,6 +596,7 @@ class _OnlineDesktopLauncherState extends State<OnlineDesktopLauncher> {
 
   @override
   void dispose() {
+    unawaited(_stopHub());
     _settingsSetup?.dispose();
     _desktop.removeListener(_desktopChanged);
     _desktop.dispose();

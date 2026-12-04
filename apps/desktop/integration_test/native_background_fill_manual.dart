@@ -6,12 +6,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:info_cli/chiyo_context.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_desktop/desktop_bootstrap.dart';
 import 'package:info_desktop/main.dart' show DesktopLauncher;
 import 'package:info_desktop/storage_desktop_launcher.dart';
 import 'package:info_remote/agent_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/connection_profile.dart';
 import 'package:info_remote/local_library_configuration.dart';
 import 'package:info_storage/info_storage.dart';
@@ -91,27 +91,22 @@ Future<void> main() async {
 
   try {
     await until(() => bootstrap?.state == DesktopStartupState.ready);
-    final profile = bootstrap!.localConnection!;
+    final endpoint = (await AppEndpointStore(root.path).read())!;
+    final profile = endpoint.toLocalProfile();
     final connection = AgentConnection(profile);
     try {
-      final session = await connection.call('/session/lifecycle', {
+      final session = await connection.call('/session/start', {
+        'agentName': 'Synthetic acceptance Agent',
         'chatLabel': '原生后台填写 · 完整 App/CLI 合成验收',
+        'externalChatId': 'synthetic-native-app',
       });
-      final contextFile = File('${root.path}/chat/context.json');
-      await ChiyoContext(
-        chatId: 'synthetic-native-app',
-        agentName: 'Synthetic acceptance Agent',
-        secret: session['sessionSecret'] as String,
-        port: profile.address.port,
-        connection: profile,
-      ).saveNew(contextFile);
       await until(
         () => File(
           '${root.path}/credential-batch-host/endpoint.json',
         ).existsSync(),
       );
       stdout.writeln(
-        'NATIVE_FILL_APP_READY=${jsonEncode({'root': root.path, 'contextFile': contextFile.path, 'credentialId': credential.id, 'encrypted': true, 'nativeDriverInjected': false})}',
+        'NATIVE_FILL_APP_READY=${jsonEncode({'root': root.path, 'sessionToken': session['sessionToken'], 'credentialId': credential.id, 'encrypted': true, 'nativeDriverInjected': false})}',
       );
       await stdout.flush();
       while (!closed && !await File('${root.path}/stop').exists()) {

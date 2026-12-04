@@ -23,29 +23,25 @@ class ChiyoInvocation {
 /// network, browser, session or permission operations.
 class ChiyoCommandLine {
   ChiyoCommandLine() {
-    _root.addOption('context', help: '本聊天的私有配置文件；也可由 CHIYO_CONTEXT 提供。');
-    _root.addFlag(
-      'context-stdin',
-      negatable: false,
-      help: '从独立 stdin 读取宿主提供的私有上下文引用。',
+    _root.addOption(
+      'session',
+      help: '本次聊天的会话凭证（sessionToken）；也可由环境变量 CHIYO_SESSION_TOKEN 提供。',
     );
     _command('connection', '查看当前聊天绑定的资料库。');
     _command('connection show', '显示资料库、审批位置和执行设备，不输出私密凭证。');
     _command('chat', '建立、查看或结束独立聊天；不按公开聊天 ID 恢复许可。');
     final start = _command(
       'chat start',
-      '建立初始未授权的聊天，并写入专用私有文件。',
-      example:
-          'chiyo chat start --agent "Example Agent" --id chat-1 --label "整理资料" --context-out /private/chat/context.json',
+      '向本机运行中的知予 App 申请轻量 sessionToken。',
+      example: 'chiyo chat start --agent "Example Agent" --label "整理资料"',
     );
-    for (final name in ['agent', 'id', 'label', 'context-out', 'connection']) {
+    for (final name in ['agent', 'label', 'id']) {
       start.addOption(
         name,
         help: switch (name) {
-          'connection' => '独立 Agent 设备配置；省略则使用 App 当前配置。',
-          'context-out' => '新私有文件的绝对路径；不能覆盖已有聊天。',
-          'id' => '当前聊天的真实标识；有 CHIYO_CHAT_ID 或 CODEX_THREAD_ID 时须一致。',
-          _ => '本次聊天的 $name。',
+          'id' => '可选，当前聊天的真实标识；省略时自动生成。',
+          'label' => '本次聊天的任务标题或标签。',
+          _ => '发起本次聊天的 Agent 名称。',
         },
       );
     }
@@ -457,11 +453,6 @@ class ChiyoCommandLine {
       if (result.rest.length != (_arguments.containsKey(path) ? 1 : 0)) {
         throw const ChiyoUsageFailure('缺少编号或提供了多余位置参数；请查看此命令的 --help。');
       }
-      if (root['context-stdin'] == true &&
-          result.options.contains('input') &&
-          result['input'] == '-') {
-        throw const ChiyoUsageFailure('私有上下文和业务内容不能同时使用 stdin。');
-      }
       _validate(path, result);
     }
     return ChiyoInvocation(path, result, root, json, help);
@@ -541,7 +532,7 @@ class ChiyoCommandLine {
       );
     }
     if (path == 'chat start') {
-      for (final key in ['agent', 'id', 'label', 'context-out']) {
+      for (final key in ['agent', 'label']) {
         required(key);
       }
     } else if (path == 'browsers list') {

@@ -8,7 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:info_desktop/desktop_bootstrap.dart';
 import 'package:info_desktop/platform/local_library.dart';
 import 'package:info_remote/agent_connection.dart';
-import 'package:info_remote/automatic_connection.dart';
+import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/local_library_configuration.dart';
 import 'package:info_storage/info_storage.dart';
 
@@ -244,10 +244,10 @@ void main() {
         await service.owner.releaseInformationFileDraft(draft);
       }
 
-      final profileFile = (await discoverAgentConnection(
+      final endpoint = (await discoverAppEndpoint(
         environment: {'CHIYO_CONNECTION_DIRECTORY': config.directory},
       ))!;
-      final profile = await AgentConnectionProfile.read(profileFile);
+      final profile = endpoint.toLocalProfile();
       expect(profile.isLocal, true);
       final anonymous = AgentClient(profile.address.port);
       expect(
@@ -445,7 +445,7 @@ void main() {
   );
 
   test(
-    'formal CLI and Codex discover local configuration and cannot reuse a closed library session',
+    'formal CLI discovers local App endpoint and cannot reuse a closed library session',
     () async {
       final root = await Directory.systemTemp.createTemp('chiyo-local-cli-');
       addTearDown(() => root.delete(recursive: true));
@@ -471,89 +471,98 @@ void main() {
       final dart = await _dartExecutable();
       final env = {
         'CHIYO_CONNECTION_DIRECTORY': config.directory,
-        'CODEX_THREAD_ID': 'local-formal-chat',
+        'CHIYO_STATE_DIR': '${root.path}/state',
       };
-      Future<Map<String, dynamic>> invoke(
-        String entry,
-        Map<String, Object?>? input, [
-        List<String> args = const [],
-      ]) async {
-        final child = await Process.start(
+      Future<(int, Map<String, dynamic>)> runChiyo(
+        List<String> args, {
+        String? sessionToken,
+      }) async {
+        final child = await Process.run(
           dart.absolute.path,
-          ['run', 'bin/$entry.dart', ...args],
+          ['run', 'bin/chiyo.dart', ...args, '--json'],
           workingDirectory: directory,
-          environment: env,
+          environment: {
+            ...env,
+            'CHIYO_SESSION_TOKEN': ?sessionToken,
+          },
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+        ).timeout(const Duration(seconds: 30));
+        expect(child.stderr, isEmpty);
+        return (
+          child.exitCode,
+          jsonDecode((child.stdout as String).trim()) as Map<String, dynamic>,
         );
-        final out = utf8.decoder.bind(child.stdout).join();
-        final err = utf8.decoder.bind(child.stderr).join();
-        if (input != null) child.stdin.write(jsonEncode(input));
-        await child.stdin.close();
-        try {
-          expect(await child.exitCode.timeout(const Duration(seconds: 30)), 0);
-          await err;
-          return jsonDecode((await out).trim()) as Map<String, dynamic>;
-        } finally {
-          child.kill();
-        }
       }
 
-      final generic = await invoke('info', {'command': 'capabilities'});
-      expect(generic['status'], 'ok');
-      final opened = await invoke('codex_hook', null, [
-        '--connect',
-        '--state-root',
-        '${root.path}/state',
+      final (startCode, opened) = await runChiyo([
+        'chat',
+        'start',
+        '--agent',
+        'Local Agent',
+        '--id',
+        'local-formal-chat',
+        '--label',
+        'Local CLI',
       ]);
-      final association =
-          (jsonDecode(
-                    opened['hookSpecificOutput']['additionalContext'] as String,
-                  )
-                  as Map)['association']
-              as String;
-      Future<Map<String, dynamic>> command(
-        String name, [
-        Map<String, Object?> values = const {},
-      ]) => invoke('codex_info', {
-        'association': association,
-        'command': name,
-        ...values,
-      });
-      expect((await command('catalog'))['status'], 'ok');
-      final request = await command('request', {
-        'operationId': 'local-formal-request',
-        'purpose': '核对本机资料',
-        'fields': [
-          {'itemId': item.id, 'fieldId': item.fields.single.id},
-        ],
-      });
-      expect(request['status'], 'pending');
-      final requestId = request['requestId'] as String;
-      expect(
-        (await command('claim', {'requestId': requestId}))['status'],
-        'pending',
-      );
+      expect(startCode, 0, reason: jsonEncode(opened));
+      final sessionToken = (opened['data'] as Map)['sessionToken'] as String;
+      final (catCode, catOut) = await runChiyo([
+        'catalog',
+        'list',
+      ], sessionToken: sessionToken);
+      expect(catCode, 0, reason: jsonEncode(catOut));
+
+      final (reqCode, reqOut) = await runChiyo([
+        'access',
+        'request',
+        '--item',
+        item.id,
+        '--field',
+        item.fields.single.id,
+        '--purpose',
+        '核对本机资料',
+        '--operation',
+        'local-formal-request',
+      ], sessionToken: sessionToken);
+      expect(reqCode, 0, reason: jsonEncode(reqOut));
+      final requestId = (reqOut['data'] as Map)['requestId'] as String;
+      final (pendingCode, pendingOut) = await runChiyo([
+        'access',
+        'read',
+        '--request',
+        requestId,
+        '--item',
+        item.id,
+        '--field',
+        item.fields.single.id,
+      ], sessionToken: sessionToken);
+      expect(pendingCode, 0);
+      expect((pendingOut['data'] as Map)['status'], 'pending');
       boot.library!.service.owner.approve(requestId, [
         FieldRef(item.id, item.fields.single.id),
       ]);
+      final (readCode, readOut) = await runChiyo([
+        'access',
+        'read',
+        '--request',
+        requestId,
+        '--item',
+        item.id,
+        '--field',
+        item.fields.single.id,
+      ], sessionToken: sessionToken);
+      expect(readCode, 0, reason: jsonEncode(readOut));
+      expect((readOut['data'] as Map)['value'], 'SYNTHETIC_LOCAL_CLI_VALUE');
+      final (endCode, _) = await runChiyo([
+        'chat',
+        'end',
+      ], sessionToken: sessionToken);
+      expect(endCode, 0);
       expect(
-        (await command('claim', {'requestId': requestId}))['status'],
-        'ok',
+        (await runChiyo(['chat', 'show'], sessionToken: sessionToken)).$1,
+        3,
       );
-      expect(
-        (await command('read', {
-          'requestId': requestId,
-          'itemId': item.id,
-          'fieldId': item.fields.single.id,
-        }))['value'],
-        'SYNTHETIC_LOCAL_CLI_VALUE',
-      );
-      final ended = await invoke(
-        'codex_hook',
-        {'hook_event_name': 'SessionEnd', 'session_id': 'local-formal-chat'},
-        ['--state-root', '${root.path}/state'],
-      );
-      expect(ended['systemMessage'], contains('ended'));
-      expect((await command('session-check'))['status'], 'unauthorized');
 
       final port = boot.boundPort!;
       await boot.close();
@@ -566,8 +575,24 @@ void main() {
       );
       await boot.start();
       expect(boot.state, DesktopStartupState.ready);
-      expect((await command('catalog'))['status'], 'unauthorized');
-      expect((await invoke('info', {'command': 'catalog'}))['status'], 'ok');
+      expect(
+        (await runChiyo(['catalog', 'list'], sessionToken: sessionToken)).$1,
+        3,
+      );
+      final (restartedCode, restartedOut) = await runChiyo([
+        'chat',
+        'start',
+        '--agent',
+        'Local Agent',
+        '--label',
+        'Restarted Local CLI',
+      ]);
+      expect(restartedCode, 0, reason: jsonEncode(restartedOut));
+      final newToken = (restartedOut['data'] as Map)['sessionToken'] as String;
+      expect(
+        (await runChiyo(['catalog', 'list'], sessionToken: newToken)).$1,
+        0,
+      );
       expect(boot.library!.service.owner.information.single.id, item.id);
     },
     timeout: const Timeout(Duration(minutes: 2)),

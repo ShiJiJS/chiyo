@@ -1,7 +1,6 @@
 import 'owner_sync_routes.dart';
 import 'owner_authentication.dart';
 import 'owner_replication_routes.dart';
-import 'agent_devices.dart';
 import 'agent_gateway.dart';
 import 'package:info_core/agent_server.dart';
 import 'dart:async';
@@ -43,7 +42,6 @@ final class OnlineServer {
     this._runtime,
     this._ownerToken,
     this.serverId,
-    this._devices,
     this._backups,
     this._policyState,
     this._onRequestTiming,
@@ -55,7 +53,6 @@ final class OnlineServer {
           enableReusableCredentialUse: true,
           enableInformationFiles: true,
         ),
-        _devices,
         deviceCredentials: _runtime.service.agent,
       ),
       _approvals = OwnerWorkspaceApprovals(owner: _runtime.service.owner),
@@ -108,7 +105,6 @@ final class OnlineServer {
   final String _ownerToken;
   final OwnerAuthentication? _ownerAuthentication;
   final String serverId;
-  final AgentDeviceRegistry _devices;
   final AgentGateway _agents;
   final OwnerBackupRoutes? _backups;
   final OwnerReplicationRoutes? _replication;
@@ -196,7 +192,6 @@ final class OnlineServer {
 
   static Future<OnlineServer> start({
     required OnlineInformationRuntime runtime,
-    required AgentDeviceRegistry devices,
     required SecurityContext tls,
     required String ownerToken,
     required String serverId,
@@ -271,7 +266,6 @@ final class OnlineServer {
       runtime,
       ownerToken,
       serverId,
-      devices,
       backups == null
           ? null
           : OwnerBackupRoutes(
@@ -407,16 +401,16 @@ final class OnlineServer {
     final limit = _authPaths.contains(request.uri.path)
         ? 8192
         : const {
-            '/v1/agent/import/submit',
-            '/v1/agent/import/revise',
-            '/v1/agent/proposals/check',
+            '/v1/owner/agent/import/submit',
+            '/v1/owner/agent/import/revise',
+            '/v1/owner/agent/proposals/check',
           }.contains(request.uri.path)
         ? 6000000
         : request.uri.path == '/v1/owner/ssh-hosts/imports'
         ? 16 * 1024 * 1024
         : const {
             '/v1/owner/files/uploads',
-            '/v1/agent/import-file/submit',
+            '/v1/owner/agent/import-file/submit',
           }.contains(request.uri.path)
         ? ((informationFileByteLimit + 2) ~/ 3) * 4 + 16384
         : 2 * 1024 * 1024;
@@ -679,8 +673,9 @@ final class OnlineServer {
     final path = uri.pathSegments;
     if (path.length < 2 || path.first != 'v1') return 'other';
     if (path[1] == 'server') return 'v1/server';
-    if (!{'owner', 'agent'}.contains(path[1])) return 'other';
+    if (path[1] != 'owner') return 'other';
     const categories = {
+      'agent',
       'sync',
       'replication',
       'updates',
@@ -697,7 +692,6 @@ final class OnlineServer {
       'files',
       'ssh-hosts',
       'credentials',
-      'devices',
       'saves',
       'operations',
       'classification',
@@ -737,29 +731,27 @@ final class OnlineServer {
           return;
         }
         final path = request.uri.pathSegments;
-        if (path.length >= 3 && path.take(2).join('/') == 'v1/agent') {
-          final authorization = request.headers.value('authorization') ?? '';
-          if (!authorization.startsWith('Bearer ')) {
-            await reply(401, {'error': 'unauthorized'});
-            return;
-          }
-          final bearer = authorization.substring(7);
-          // Authenticate before parsing body or consulting the shared protocol.
-          await _devices.authenticate(bearer);
+        if (!_authenticated(request.headers.value('authorization'))) {
+          await reply(401, {'error': 'unauthorized'});
+          return;
+        }
+        if (path.length >= 4 && path.take(3).join('/') == 'v1/owner/agent') {
           if (request.method != 'POST') {
             await reply(405, {'error': 'method_not_allowed'});
             return;
           }
+          final rawDeviceId = request.headers.value('x-chiyo-device-id');
+          final deviceId =
+              rawDeviceId != null &&
+                  RegExp(r'^[A-Za-z0-9_-]{22}$').hasMatch(rawDeviceId)
+              ? rawDeviceId
+              : 'owner-app-local-device';
           final result = await _agents.dispatch(
-            bearer,
-            '/${path.skip(2).join('/')}',
+            deviceId,
+            '/${path.skip(3).join('/')}',
             parsedBody!,
           );
           await reply(200, result);
-          return;
-        }
-        if (!_authenticated(request.headers.value('authorization'))) {
-          await reply(401, {'error': 'unauthorized'});
           return;
         }
         if (request.method == 'GET' &&
@@ -1028,33 +1020,6 @@ final class OnlineServer {
           } else {
             await reply(404, {'error': 'not_found'});
           }
-        } else if (request.uri.path == '/v1/owner/devices' &&
-            request.method == 'GET') {
-          await reply(200, {'devices': await _devices.metadata()});
-        } else if (request.uri.path == '/v1/owner/devices' &&
-            request.method == 'POST') {
-          final input = parsedBody!;
-          if (input.keys.any((k) => !const {'operationId', 'name'}.contains(k)))
-            throw const FormatException('Invalid device request');
-          final device = await _devices.enroll(
-            input['operationId'] as String,
-            input['name'] as String,
-          );
-          await reply(200, {
-            'deviceId': device.identity.id,
-            'name': device.identity.name,
-            'generation': device.identity.generation,
-            'deviceToken': device.bearer,
-          });
-        } else if (request.method == 'POST' &&
-            path.length == 5 &&
-            path.take(3).join('/') == 'v1/owner/devices' &&
-            path.last == 'revoke') {
-          final input = parsedBody!;
-          if (input.length != 1 || input['operationId'] is! String)
-            throw const FormatException('Invalid device request');
-          await _devices.revoke(input['operationId'] as String, path[3]);
-          await reply(200, {'status': 'revoked', 'deviceId': path[3]});
         } else if (request.method == 'GET' &&
             request.uri.path == '/v1/owner/catalog') {
           await reply(200, await _catalogProjection());
@@ -1141,19 +1106,19 @@ final class OnlineServer {
         });
       } on CredentialUseFailure catch (e) {
         await reply(
-          request.uri.path.startsWith('/v1/agent/') ? 200 : 400,
+          request.uri.path.startsWith('/v1/owner/agent/') ? 200 : 400,
           e.toJson(
             protocolVersion:
                 (request.uri.path.startsWith(
-                      '/v1/agent/credential-use/batch/',
+                      '/v1/owner/agent/credential-use/batch/',
                     ) ||
                     request.uri.path.startsWith(
-                      '/v1/agent/credential-use/program/',
+                      '/v1/owner/agent/credential-use/program/',
                     ))
                 ? 3
                 : parsedBody?['protocolVersion'] == 2 ||
                       request.uri.path.startsWith(
-                        '/v1/agent/credential-use/device/',
+                        '/v1/owner/agent/credential-use/device/',
                       )
                 ? 2
                 : 1,
@@ -1185,13 +1150,8 @@ final class OnlineServer {
         status = response.$1;
         result = response.$2;
       } else {
-        final path = request.uri.pathSegments;
         final authorization = request.headers.value('authorization') ?? '';
-        if (path.length >= 3 && path.take(2).join('/') == 'v1/agent') {
-          if (!authorization.startsWith('Bearer '))
-            throw const AccessFailure('unauthorized');
-          await _devices.authenticate(authorization.substring(7));
-        } else if (!_authenticated(authorization)) {
+        if (!_authenticated(authorization)) {
           throw const AccessFailure('unauthorized');
         }
         if (request.method == 'POST') parsedBody = await _body(request);
