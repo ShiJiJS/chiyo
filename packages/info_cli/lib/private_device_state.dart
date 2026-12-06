@@ -12,7 +12,7 @@ Future<Directory> privateDeviceDirectory(Directory folder) async {
       throw const InformationFileFailure('delivery_io_failed');
     }
   }
-  if (!Platform.isMacOS) {
+  if (!Platform.isMacOS && !Platform.isLinux) {
     throw const InformationFileFailure('unsupported_capability');
   }
   final type = await FileSystemEntity.type(folder.path, followLinks: false);

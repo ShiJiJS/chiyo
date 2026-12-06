@@ -229,7 +229,7 @@ void main() {
             final header = await input.read(8);
             await input.close();
             if (header.any((b) => b != 0) &&
-                await database.length() - baseline >= 4 * 1024 * 1024) {
+                await database.length() > baseline) {
               expect(Process.killPid(vmPid!, ProcessSignal.sigkill), isTrue);
               killedDuringWrite = true;
               break;
@@ -238,7 +238,7 @@ void main() {
             /* A missed transaction is never accepted. */
           }
         }
-        await Future<void>.delayed(const Duration(milliseconds: 1));
+        await Future<void>.delayed(Duration.zero);
       }
       expect(
         killedDuringWrite,

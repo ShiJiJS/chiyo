@@ -204,7 +204,16 @@ void main() {
       ]) {
         expect(observed, isNot(contains(key)));
       }
-      expect((await watch(from: otherDevice))['status'], 'unauthorized');
+      final otherChat = await otherDevice.call('/session/start', {
+        'chatLabel': 'Other session',
+      });
+      expect(
+        (await otherDevice.call('/information-file/fetch', {
+          ...fetch,
+          'sessionSecret': otherChat['sessionSecret'],
+        }))['status'],
+        'unauthorized',
+      );
       expect((await watch(proof: 'A' * 43))['status'], 'unauthorized');
       expect(
         (await watch(target: 'another-delivery'))['status'],

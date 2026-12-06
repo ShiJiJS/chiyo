@@ -33,9 +33,12 @@ void main() {
       );
       final release = File('${work.path}/release'),
           counter = File('${work.path}/counter');
-      final client = AgentClient.remote(
-        f.profiles.first,
+      final client = AgentClient(
+        0,
+        connection: f.profiles.first,
         deviceFileStateDirectory: Directory('${root.path}/cli/device-files'),
+        credentialProcessStarter: (exe, argv, cwd, env) =>
+            Process.start(exe, argv, workingDirectory: cwd, environment: env),
       );
       addTearDown(() async {
         await release.writeAsString('release');

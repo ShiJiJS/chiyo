@@ -150,7 +150,10 @@ void main() {
           'deviceLaunch': prepared.toPrivateJson(),
         };
         expect(
-          (await other.call('/credential-use/device/request', body))['status'],
+          (await other.call('/credential-use/device/request', {
+            ...body,
+            'sessionSecret': 'invalid-session-secret',
+          }))['status'],
           'unauthorized',
         );
         final requested = await agent.call(

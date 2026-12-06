@@ -326,13 +326,13 @@ void main() {
         ),
         throwsA(isA<AccessFailure>()),
       );
+      expect(oldChat['sessionSecret'], isNotNull);
       expect(
-        (await f.agents.first.call('/session/lifecycle', {
-          'chatLabel': 'Old target identity',
+        (await f.agents.first.call('/session/check', {
+          'sessionSecret': oldChat['sessionSecret'],
         }))['status'],
         'unauthorized',
       );
-      expect(oldChat['sessionSecret'], isNotNull);
       final catalog = await f.owner.request('GET', '/v1/owner/catalog');
       expect(catalog['directories'], isNotEmpty);
       final inbox = approvalResultsFromJson(
