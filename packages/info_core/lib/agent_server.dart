@@ -261,11 +261,13 @@ class AgentServer extends AgentProtocol {
       // Never echo submitted text, authorization material, or internal errors.
       result = {'status': 'invalid_request'};
     }
+    final upstreamTransportUnavailable =
+        upstreamHandler != null &&
+        result.length == 1 &&
+        result['status'] == 'service_unavailable';
     if (informationFile &&
         result['protocolVersion'] == null &&
-        !(upstreamHandler != null &&
-            result.length == 1 &&
-            result['status'] == 'service_unavailable')) {
+        !upstreamTransportUnavailable) {
       result = InformationFileFailure(
         result['status'] == 'unauthorized'
             ? 'not_authorized'
@@ -274,13 +276,14 @@ class AgentServer extends AgentProtocol {
             : 'invalid_request',
       ).toJson();
     }
-    if (runtime && protocolVersion == 3) {
+    if (runtime && protocolVersion == 3 && !upstreamTransportUnavailable) {
       // v3 uses not_found for an operation that has not begun. Preserve its
       // business status before the legacy runtime error normalization below.
       result = {...result, 'protocolVersion': 3};
     }
     if ((request.uri.path == '/credentials/catalog' || runtime) &&
-        result['protocolVersion'] == null) {
+        result['protocolVersion'] == null &&
+        !upstreamTransportUnavailable) {
       result = {
         'protocolVersion': 1,
         'status':
@@ -293,7 +296,7 @@ class AgentServer extends AgentProtocol {
         'retryable': false,
       };
     }
-    if (runtime && protocolVersion == 2) {
+    if (runtime && protocolVersion == 2 && !upstreamTransportUnavailable) {
       result = {...result, 'protocolVersion': 2};
       if (result.containsKey('attemptConsumed')) {
         result['operationClaimed'] = result.remove('attemptConsumed');

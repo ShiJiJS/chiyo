@@ -387,7 +387,9 @@ void main() {
         expect(m.value!.independentServer, isTrue);
         expect(m.readFailure, isNull);
         await ui.tap('runtime-maintenance');
-        await t.pumpAndSettle();
+        await ui.until(
+          () => find.byKey(const ValueKey('runtime-materials')).evaluate().isNotEmpty,
+        );
         await ui.tap('runtime-materials');
         await ui.tap('runtime-maintenance-check');
         await ui.until(

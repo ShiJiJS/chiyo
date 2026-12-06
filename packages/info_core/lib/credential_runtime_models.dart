@@ -469,7 +469,7 @@ Future<ExecutableIdentity> inspectCredentialExecutable(
       // exercised on that platform. The launch plan also freezes its digest.
       _ =>
         Platform.isMacOS
-            ? r'^OpenSSH_10\.3p1(?:,|\s|$)'
+            ? r'^OpenSSH_10\.(?:3|5)p1(?:,|\s|$)'
             : r'^OpenSSH_for_Windows_9\.5p2(?:,|\s|$)',
     };
     if (result.exitCode != 0 ||

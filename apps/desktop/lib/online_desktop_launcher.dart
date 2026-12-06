@@ -391,6 +391,11 @@ class _OnlineDesktopLauncherState extends State<OnlineDesktopLauncher> {
       if (!mounted || _desktop.quitting) return;
       await _saveConnection(profile, client);
       if (!mounted || _desktop.quitting) return;
+      await _startHub(candidate);
+      if (!mounted || _desktop.quitting) {
+        await _stopHub();
+        return;
+      }
       final old = _source;
       _previous = profile;
       setState(() {
@@ -411,8 +416,10 @@ class _OnlineDesktopLauncherState extends State<OnlineDesktopLauncher> {
       // its cleanup cannot turn a successfully adopted connection into failure.
       await _settleWorkspaceFrame();
       if (old != null) unawaited(old.dispose().catchError((Object _) {}));
-      if (!mounted || _desktop.quitting) return;
-      await _startHub(candidate);
+      if (!mounted || _desktop.quitting) {
+        await _stopHub();
+        return;
+      }
       unawaited(_desktop.bind(candidate));
       _connectionTimer?.cancel();
       _connectionTimer = Timer.periodic(

@@ -8,6 +8,7 @@ import 'package:info_cli/agent_client.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_desktop/desktop_runtime.dart';
 import 'package:info_desktop/storage_desktop_launcher.dart';
+import 'package:info_desktop/workspace/workspace_app.dart';
 import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/automatic_connection.dart';
 import 'package:info_remote/connection_profile.dart';
@@ -36,6 +37,10 @@ void main() {
   testWidgets(
     'desktop launcher owns NAS fill host and closes it before terminating',
     (t) async {
+      t.view.physicalSize = const Size(1500, 1100);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
       final ui = OnlineUiHarness(t);
       final f = await ui.resolve(DeviceCredentialFixture.create);
       final root = Directory('${f.root.path}/desktop-private');
@@ -49,20 +54,9 @@ void main() {
             certificate: f.certificate,
           ).toJson(),
         );
-        await f.publishEndpoint(root, index: 0);
       });
       final driver = _Driver(), platform = NativeDesktopFixture();
-      final endpoint = (await ui.resolve(() => AppEndpointStore(root.path).read()))!;
-      final chat = await ui.resolve(
-        () => f.agents.first.call('/session/lifecycle', {
-          'chatLabel': 'Synthetic desktop host',
-        }),
-      );
-      final client = AgentClient.remote(
-        endpoint.toLocalProfile(),
-        sessionSecret: chat['sessionSecret'] as String,
-        focusedFillHostDirectory: root,
-      );
+      AgentClient? client;
       try {
         await t.pumpWidget(
           StorageDesktopLauncher(
@@ -72,9 +66,26 @@ void main() {
             localBuilder: (_) => const SizedBox(),
           ),
         );
+        await ui.until(() => find.byType(WorkspaceApp).evaluate().isNotEmpty);
+        final endpoint = await ui.resolve(() async {
+          for (var i = 0; i < 100; i++) {
+            final current = await AppEndpointStore(root.path).read();
+            if (current != null) return current;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          fail('App endpoint did not become ready');
+        });
+        client = AgentClient.remote(
+          endpoint.toLocalProfile(),
+          focusedFillHostDirectory: root,
+        );
+        final opened = await ui.resolve(
+          () => client!.openLifecycleSession('Synthetic desktop host'),
+        );
+        expect(opened['status'], 'ok');
         await ui.resolve(() async {
           for (var i = 0; i < 100; i++) {
-            final support = await client.execute({'command': 'capabilities'});
+            final support = await client!.execute({'command': 'capabilities'});
             if ((support['capabilities'] as List? ?? []).contains(
               'credential-focused-fill.v1',
             )) {
@@ -103,7 +114,7 @@ void main() {
           }),
         );
         final request = await ui.resolve(
-          () => client.execute({
+          () => client!.execute({
             'protocolVersion': 2,
             'command': 'request-use',
             'purpose': 'Synthetic desktop login',
@@ -131,14 +142,14 @@ void main() {
         };
         expect(
           (await ui.resolve(
-            () => client.execute(operation),
+            () => client!.execute(operation),
           ))['operationClaimed'],
           true,
         );
         await ui.resolve(() async {
           Map<String, dynamic>? last;
           for (var i = 0; i < 100; i++) {
-            last = await client.execute({
+            last = await client!.execute({
               ...operation,
               'command': 'fill-status',
             });
@@ -164,12 +175,12 @@ void main() {
         );
         expect(
           (await ui.resolve(
-            () => client.execute({'command': 'capabilities'}),
+            () => client!.execute({'command': 'capabilities'}),
           ))['capabilities'],
           isNot(contains('credential-focused-fill.v1')),
         );
       } finally {
-        client.close();
+        client?.close();
         await t.pumpWidget(const SizedBox());
         await ui.resolve(f.dispose);
       }

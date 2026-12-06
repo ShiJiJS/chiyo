@@ -192,11 +192,25 @@ void main() {
         ]);
         expect(((status['data'] as Map)['delivery'] as Map)['state'], 'ready');
         expect(jsonEncode(status), isNot(contains(path)));
-        // Ordinary server restart retains the original grant, delivery and copy.
+        // Ordinary server restart retains the original grant and delivery. A
+        // guardian may observe the restart's connection gap and clean up
+        // fail-closed, without recreating this operation or its original copy.
         await f.reopen();
         final (reopenCode, reopened) = await cli(fetch);
-        expect(reopenCode, 0, reason: jsonEncode(reopened));
-        expect(((reopened['data'] as Map)['delivery'] as Map)['path'], path);
+        final reopenedDelivery = (reopened['data'] as Map)['delivery'] as Map;
+        expect(reopenedDelivery['deliveryId'], deliveryId);
+        if (reopenCode == 0) {
+          expect(reopenedDelivery['state'], 'ready');
+          expect(reopenedDelivery['path'], path);
+          expect(await File(path).readAsString(), original);
+        } else {
+          expect(reopenCode, 5, reason: jsonEncode(reopened));
+          expect(reopenedDelivery['path'], isNull);
+          expect(
+            reopenedDelivery['state'],
+            anyOf('cleanup_pending', 'released'),
+          );
+        }
         expect(f.repo.informationFileDeliveries, hasLength(1));
         final (releaseCode, released) = await cli([
           'files',
@@ -205,6 +219,9 @@ void main() {
           deliveryId,
         ]);
         expect(releaseCode, 0, reason: jsonEncode(released));
+        for (var i = 0; i < 100 && await File(path).exists(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
         expect(await File(path).exists(), false);
         final (retryCode, retry) = await cli(fetch);
         expect(retryCode, 5, reason: jsonEncode(retry));

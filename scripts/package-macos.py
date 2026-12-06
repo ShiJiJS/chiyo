@@ -2,7 +2,7 @@
 """Build and inspect a fixed-source ARM64 Mac development package.
 
 Does not install an app, overwrite a delivery, open a production database,
-register/trust Codex hooks, alter Keychain, or change Gatekeeper settings.
+register CLI descriptors, alter Keychain, or change Gatekeeper settings.
 Python/Xcode/Flutter are builder requirements; shipped programs are AOT.
 """
 import argparse
@@ -343,7 +343,7 @@ def main():
             "appIdentity": info["CFBundleIdentifier"], "minimumSystemVersion": info["LSMinimumSystemVersion"],
             "testedBuildHost": platform.mac_ver()[0], "signing": "local ad-hoc development; not notarized",
             "sdkRequiredAtRuntime": False,
-            "verificationScope": "build and extracted synthetic checks; no clean-user, Keychain upgrade, native UI or real Codex acceptance",
+            "verificationScope": "build and extracted synthetic checks; no clean-user, Keychain upgrade, native UI or real AI client acceptance",
             "sourceChecksRequested": args.check,
             "flutterRevision": capture(["git", "-C", str(SDK), "rev-parse", "HEAD"]),
             "macosAotCompatibility": {
@@ -385,13 +385,20 @@ def main():
         diagnostic = json.loads((logs / "extracted-storage.txt").read_text())
         if diagnostic.get("status") != "ok" or diagnostic["cipherVersion"] != manifest["sqlcipher"]["desktopCipherVersion"]:
             raise RuntimeError("Extracted diagnostic did not confirm matching SQLCipher")
+        extracted_descriptor = temporary / "integration.json"
+        run("extracted-cli-register", [str(final / "cli/chiyo"), "runtime", "register",
+            str(final / "cli"), "--descriptor", str(extracted_descriptor)], env=minimal)
+        registration = json.loads((logs / "extracted-cli-register.txt").read_text())
+        if not registration.get("ok") or registration.get("data", {}).get("schemaVersion") != 3:
+            raise RuntimeError("Extracted CLI registration did not produce schemaVersion 3")
         test_env = environment | {
             "INFO_TEST_DELIVERY": str(final),
             "INFO_TEST_MAC_WORKER": str(final / "cli/info-runtime-worker"),
         }
         run("extracted-cli-and-worker", [LAUNCHER, "dart", "test",
-            "test/bundle_preparation_test.dart", "test/macos_worker_lifetime_test.dart",
-            "--reporter", "expanded"], cwd=ROOT / "packages/info_cli", env=test_env)
+            "test/chiyo_cli_test.dart", "test/macos_agent_bundle_test.dart",
+            "test/macos_worker_lifetime_test.dart", "--reporter", "expanded"],
+            cwd=ROOT / "packages/info_cli", env=test_env)
         image_source = output / "disk-image"
         image_source.mkdir()
         shutil.copytree(app, image_source / "chiyo.app", symlinks=True)

@@ -212,7 +212,7 @@ void main() {
   test(
     'entry or ancestor symlink cannot borrow another package bytes',
     () async {
-      final f = file('cli/info');
+      final f = file('cli/chiyo');
       final original = await f.readAsBytes();
       await file('borrowed').writeAsBytes(original);
       await Process.run('/bin/chmod', ['700', file('borrowed').path]);

@@ -147,7 +147,7 @@ void main() {
       final settings = t
           .widget<WorkspaceSettingsPage>(find.byType(WorkspaceSettingsPage))
           .controller;
-      await ui.until(() => settings.draft != null);
+      await ui.until(() => settings.draft != null && !settings.loading);
       settings.stage(settings.draft!.copyWith(requestMinutes: 137));
       expect(find.text('已记住服务器证书'), findsOneWidget);
       await t.enterText(field('服务器 IP 或域名'), 'not a URL');

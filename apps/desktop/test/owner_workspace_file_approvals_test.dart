@@ -86,6 +86,9 @@ class _LostReply extends OwnerWorkspaceApprovals {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final previousHttp = HttpOverrides.current;
+  setUpAll(() => HttpOverrides.global = _RealHttp());
+  tearDownAll(() => HttpOverrides.global = previousHttp);
   late Directory root;
   late _Keys keys;
   late EncryptedInformationRepository repo;
