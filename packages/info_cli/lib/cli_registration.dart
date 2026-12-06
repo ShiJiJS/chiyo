@@ -126,3 +126,63 @@ Future<Map<String, Object?>> registerChiyoCliRuntime(
   }
   return registration;
 }
+
+/// Handles `chiyo runtime register <bundleDir> [--descriptor <path>]`.
+Future<({Map<String, Object?> output, int exitCode})> chiyoRuntimeCommand(
+  List<String> args,
+) async {
+  ({Map<String, Object?> output, int exitCode}) invalid() => (
+    output: const {
+      'schemaVersion': 1,
+      'ok': false,
+      'error': {
+        'code': 'invalid_usage',
+        'message':
+            '用法：chiyo runtime register <bundleDir> [--descriptor <path>]',
+      },
+    },
+    exitCode: 2,
+  );
+  if (args.length < 3 || args[0] != 'runtime' || args[1] != 'register') {
+    return invalid();
+  }
+  String? bundleDir;
+  String? descriptorPath;
+  for (var i = 2; i < args.length; i++) {
+    final arg = args[i];
+    if (arg == '--descriptor') {
+      if (descriptorPath != null || i + 1 >= args.length) return invalid();
+      final value = args[++i];
+      if (value.isEmpty) return invalid();
+      descriptorPath = value;
+      continue;
+    }
+    if (arg.startsWith('-') || bundleDir != null || arg.isEmpty) {
+      return invalid();
+    }
+    bundleDir = arg;
+  }
+  if (bundleDir == null) return invalid();
+  try {
+    final registration = await registerChiyoCliRuntime(
+      Directory(bundleDir),
+      descriptor: descriptorPath == null ? null : File(descriptorPath),
+    );
+    return (
+      output: {'schemaVersion': 1, 'ok': true, 'data': registration},
+      exitCode: 0,
+    );
+  } on Object {
+    return (
+      output: const {
+        'schemaVersion': 1,
+        'ok': false,
+        'error': {
+          'code': 'registration_failed',
+          'message': '无法登记当前 CLI 运行包；请核对目录内容完整性。',
+        },
+      },
+      exitCode: 1,
+    );
+  }
+}

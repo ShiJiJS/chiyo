@@ -154,4 +154,28 @@ void main() {
       expect(await descriptor.readAsBytes(), original);
     },
   );
+
+  test(
+    'chiyoRuntimeCommand registers schema3 descriptor and rejects bad usage',
+    () async {
+      final invalid = await chiyoRuntimeCommand(['runtime', 'register']);
+      expect(invalid.exitCode, 2);
+      expect(invalid.output['ok'], isFalse);
+
+      final result = await chiyoRuntimeCommand([
+        'runtime',
+        'register',
+        bundle.path,
+        '--descriptor',
+        descriptor.path,
+      ]);
+      expect(result.exitCode, 0);
+      expect(result.output['ok'], isTrue);
+      expectUnified((result.output['data'] as Map).cast<String, Object?>());
+      expect(
+        jsonDecode(await descriptor.readAsString()),
+        result.output['data'],
+      );
+    },
+  );
 }

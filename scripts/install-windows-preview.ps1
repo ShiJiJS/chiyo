@@ -92,7 +92,7 @@ try {
     $note = "知予 $($manifest.release)`n运行current/app/info_desktop.exe，保留完整目录。联网版连接现有NAS，连接配置保存在当前用户AppData；不会自动导入旧离线资料库。`n"
     if ($PreviewReason) { $note += "开发预览，尚未通过全部整包验收：$PreviewReason`n" }
     $note | Set-Content -LiteralPath (Join-Path $stage '预览说明.txt') -Encoding utf8
-    $cli = Join-Path $stage 'current/cli/info.exe'
+    $cli = Join-Path $stage 'current/cli/chiyo.exe'
     $statusArgs = @('app','status')
     if ($RunningProcessId) { $statusArgs += @('--pid',"$RunningProcessId") }
     else {
@@ -117,8 +117,15 @@ try {
     $shortcut.Save()
     if ($manifest.PSObject.Properties['cliEntrypoint']) {
         if ($manifest.cliEntrypoint -ne 'cli/chiyo.exe') { throw 'Unknown primary CLI entry.' }
-        & (Join-Path $install 'current/cli/info-prepare-codex.exe') --register-existing (Join-Path $install 'current/cli')
+        & (Join-Path $install 'current/cli/chiyo.exe') runtime register (Join-Path $install 'current/cli') | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'The installed CLI runtime could not be registered.' }
+        $legacyDescriptor = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'AgentInfo/Codex/integration.json' } else { $null }
+        if ($legacyDescriptor -and (Test-Path -LiteralPath $legacyDescriptor -PathType Leaf)) {
+            $legacyItem = Get-Item -LiteralPath $legacyDescriptor -Force
+            if (-not ($legacyItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $legacyDescriptor -Force
+            }
+        }
         & (Join-Path $PSScriptRoot 'register-windows-cli.ps1') -InstallDirectory $install
     }
     if ($removeLegacyShortcut) { Remove-Item -LiteralPath $legacyShortcutPath }

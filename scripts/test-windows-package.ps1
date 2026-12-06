@@ -152,11 +152,14 @@ try {
     $storage = Join-Path $payload 'diagnostics/bin/info-storage-check.exe'
     & $storage
     if ($LASTEXITCODE -ne 0) { throw 'Extracted SQLCipher/DPAPI release probe failed.' }
-    $bundle = Join-Path $testRoot '最终 Codex bundle'
-    & (Join-Path $payload 'cli/info-prepare-codex.exe') $bundle
-    if ($LASTEXITCODE -ne 0) { throw 'Extracted SDK-free preparation failed.' }
+    $descriptor = Join-Path $testRoot 'public descriptor/integration.json'
+    $registerOutput = & (Join-Path $payload 'cli/chiyo.exe') runtime register (Join-Path $payload 'cli') --descriptor $descriptor
+    if ($LASTEXITCODE -ne 0) { throw 'Extracted SDK-free CLI registration failed.' }
+    $registerJson = $registerOutput | ConvertFrom-Json
+    if (-not $registerJson.ok -or $registerJson.data.schemaVersion -ne 3) {
+        throw 'Extracted SDK-free CLI registration returned unexpected schema.'
+    }
     $env:INFO_TEST_DELIVERY = $payload
-    $env:INFO_TEST_BUNDLE = $bundle
     function Invoke-LockedPackageTests {
         param([string]$Package, [string[]]$Tests)
         Push-Location (Join-Path (Split-Path -Parent $PSScriptRoot) $Package)
