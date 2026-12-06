@@ -126,14 +126,46 @@ std::wstring Quote(const std::wstring& arg) {
   }
   result.append(slashes * 2, L'\\'); result += L'"'; return result;
 }
+void TrimSpaces(std::wstring& text) {
+  while (!text.empty() && (text.front() == L' ' || text.front() == L'\t')) text.erase(text.begin());
+  while (!text.empty() && (text.back() == L' ' || text.back() == L'\t')) text.pop_back();
+}
 std::wstring Category(std::wstring prompt) {
+  if (prompt.find_first_of(L"\r\n") != std::wstring::npos) return L"unsupported";
   std::transform(prompt.begin(), prompt.end(), prompt.begin(), [](wchar_t c) { return wchar_t(towlower(c)); });
-  while (!prompt.empty() && prompt.back() == L' ') prompt.pop_back();
-  // Only OpenSSH's password-authentication prompt. Keyboard-interactive/MFA and
-  // key passphrases must not receive a password by guessing from "Password:".
-  const std::wstring suffix = L"'s password:";
-  if (prompt.size() > suffix.size() && prompt.compare(prompt.size() - suffix.size(), suffix.size(), suffix) == 0 &&
-      prompt.find(L'@') != std::wstring::npos && prompt.find_first_of(L"\r\n") == std::wstring::npos) return L"password";
+  TrimSpaces(prompt);
+  // Strip OpenSSH's standard "(user@host) " or "user@host's " prefix before
+  // checking blocked prompt keywords so hostnames containing "code"/"token" do not false-positive.
+  if (prompt.size() > 3 && prompt.front() == L'(') {
+    const auto close = prompt.find(L')');
+    const auto at = prompt.find(L'@');
+    const auto space = prompt.find(L' ');
+    if (close != std::wstring::npos && at != std::wstring::npos && at < close &&
+        (space == std::wstring::npos || space > close)) {
+      prompt.erase(0, close + 1);
+      TrimSpaces(prompt);
+    }
+  } else {
+    const auto apos = prompt.find(L"'s ");
+    const auto at = prompt.find(L'@');
+    const auto space = prompt.find(L' ');
+    if (apos != std::wstring::npos && at != std::wstring::npos && at < apos &&
+        (space == std::wstring::npos || space >= apos)) {
+      prompt.erase(0, apos + 3);
+      TrimSpaces(prompt);
+    }
+  }
+  constexpr const wchar_t* kBlocked[] = {
+      L"verification", L"code", L"otp", L"token", L"passphrase",
+      L"new password", L"retype", L"confirm", L"yes/no"};
+  for (const wchar_t* keyword : kBlocked) {
+    if (prompt.find(keyword) != std::wstring::npos) return L"unsupported";
+  }
+  const std::wstring suffix = L"password:";
+  if (prompt.size() >= suffix.size() &&
+      prompt.compare(prompt.size() - suffix.size(), suffix.size(), suffix) == 0) {
+    return L"password";
+  }
   return L"unsupported";
 }
 int Askpass(const std::wstring& prompt) {

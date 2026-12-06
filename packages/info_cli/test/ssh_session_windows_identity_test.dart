@@ -108,12 +108,44 @@ void main() {
   });
 
   test(
-    'arbitrary Password prompt never receives a managed login credential',
+    'standard keyboard-interactive Password prompts receive the login password',
     () async {
-      final result = await run('unsupported');
-      expect(result.code, isNot(0));
-      expect(result.challenges, 0);
-      expect(result.diagnostics, contains('ssh_login_challenge_unsupported'));
+      for (final mode in ['pam-password', 'pam-host-prefix']) {
+        final result = await run(mode);
+        expect(result.code, 0, reason: '$mode: ${result.diagnostics}');
+        expect(result.output, 'accepted\n');
+        expect(result.challenges, 1);
+        expect(
+          '${result.output}${result.diagnostics}',
+          isNot(contains('synthetic-login-password')),
+        );
+      }
+    },
+  );
+
+  test(
+    'non-login and malformed prompts (OTP, token, passphrase, new/retype/confirm password, yes/no, multiline) are rejected',
+    () async {
+      for (final mode in [
+        'unsupported',
+        'otp',
+        'token',
+        'retype',
+        'confirm',
+        'multiline',
+        'passphrase',
+        'new-password',
+        'yes-no',
+      ]) {
+        final result = await run(mode);
+        expect(result.code, isNot(0), reason: mode);
+        expect(result.challenges, 0, reason: mode);
+        expect(
+          result.diagnostics,
+          contains('ssh_login_challenge_unsupported'),
+          reason: mode,
+        );
+      }
     },
   );
 
@@ -122,5 +154,12 @@ void main() {
     expect(result.code, isNot(0));
     expect(result.challenges, 1);
     expect(result.diagnostics, contains('ssh_login_challenge_repeated'));
+  });
+
+  test('second-round MFA prompt after password is rejected', () async {
+    final result = await run('repeat-mfa');
+    expect(result.code, isNot(0));
+    expect(result.challenges, 1);
+    expect(result.diagnostics, contains('ssh_login_challenge_unsupported'));
   });
 }

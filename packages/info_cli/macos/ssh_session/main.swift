@@ -66,6 +66,36 @@ func connectSocket(_ path: String) -> Int32? {
   if result != 0 { close(fd); return nil }
   return fd
 }
+func promptCategory(_ rawPrompt: String) -> String {
+  if rawPrompt.contains("\r") || rawPrompt.contains("\n") { return "unsupported" }
+  var prompt = rawPrompt.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+  if prompt.hasPrefix("("),
+     let close = prompt.firstIndex(of: ")"),
+     let at = prompt.firstIndex(of: "@"),
+     at < close {
+    let space = prompt.firstIndex(of: " ")
+    if space == nil || space! > close {
+      prompt = String(prompt[prompt.index(after: close)...])
+        .trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+    }
+  } else if let apos = prompt.range(of: "'s "),
+            let at = prompt.firstIndex(of: "@"),
+            at < apos.lowerBound {
+    let space = prompt.firstIndex(of: " ")
+    if space == nil || space! >= apos.lowerBound {
+      prompt = String(prompt[apos.upperBound...])
+        .trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+    }
+  }
+  let blocked = [
+    "verification", "code", "otp", "token", "passphrase",
+    "new password", "retype", "confirm", "yes/no",
+  ]
+  for keyword in blocked {
+    if prompt.contains(keyword) { return "unsupported" }
+  }
+  return prompt.hasSuffix("password:") ? "password" : "unsupported"
+}
 if CommandLine.arguments == [CommandLine.arguments[0], "--capabilities"] {
   _ = writeAll(STDOUT_FILENO, json(["transport": 1, "askpass": 1, "headless": true])); exit(0)
 }
@@ -74,10 +104,11 @@ if ProcessInfo.processInfo.environment["CHIYO_SSH_SOCKET"] != nil {
   // OpenSSH invokes this same binary as ASKPASS. Its stdout is OpenSSH's private
   // password pipe, never a terminal or the public protocol stream.
   guard let path = ProcessInfo.processInfo.environment["CHIYO_SSH_SOCKET"],
-        let fd = connectSocket(path), CommandLine.arguments.count == 2,
-        CommandLine.arguments[1].hasSuffix("'s password: ") else { exit(1) }
+        let fd = connectSocket(path), CommandLine.arguments.count == 2 else { exit(1) }
   defer { close(fd) }
-  guard writeAll(fd, json(["category": "password"])),
+  let category = promptCategory(CommandLine.arguments[1])
+  guard writeAll(fd, json(["category": category])),
+        category == "password",
         let reply = object(line(fd)), let value = reply["data"] as? String,
         let data = Data(base64Encoded: value), !data.contains(10), !data.contains(13), !data.contains(0) else { exit(1) }
   var password = data; password.append(10)
@@ -171,9 +202,18 @@ final class Broker {
           let helper = Witness(peer), helper.path == executable,
           let expected = witness, helper.parent == expected.pid,
           Witness(expected.pid) == expected,
-          object(line(client))?["category"] as? String == "password" else { return }
+          let request = object(line(client)) else { return }
+    let category = request["category"] as? String ?? "unsupported"
+    if category != "password" {
+      emit(["type": "failure", "code": "ssh_login_challenge_unsupported"])
+      return
+    }
     stateLock.lock()
-    if authenticated { stateLock.unlock(); return }
+    if authenticated {
+      stateLock.unlock()
+      emit(["type": "failure", "code": "ssh_login_challenge_repeated"])
+      return
+    }
     authenticated = true
     let id = UUID().uuidString
     let ready = DispatchSemaphore(value: 0)

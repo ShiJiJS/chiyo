@@ -45,6 +45,10 @@ void main() {
       expect(pubkeyLaunch.arguments, isNot(contains('-oIdentityAgent=none')));
       expect(pubkeyLaunch.arguments, contains('-oIdentitiesOnly=yes'));
       expect(
+        pubkeyLaunch.arguments,
+        contains('-oKbdInteractiveAuthentication=no'),
+      );
+      expect(
         pubkeyLaunch.arguments[pubkeyLaunch.arguments.indexOf('-i') + 1],
         key,
       );
@@ -68,6 +72,22 @@ void main() {
       expect(passwordLaunch.arguments, isNot(contains('-oProxyCommand=none')));
       expect(passwordLaunch.arguments, isNot(contains('-oIdentityAgent=none')));
       expect(passwordLaunch.arguments, isNot(contains('-oIdentitiesOnly=yes')));
+      expect(
+        passwordLaunch.arguments,
+        isNot(contains('-oKbdInteractiveAuthentication=no')),
+      );
+      expect(
+        passwordLaunch.arguments,
+        contains('-oKbdInteractiveAuthentication=yes'),
+      );
+      expect(
+        passwordLaunch.arguments,
+        contains('-oPreferredAuthentications=password,keyboard-interactive'),
+      );
+      expect(
+        passwordLaunch.arguments,
+        contains('-oNumberOfPasswordPrompts=1'),
+      );
       expect(passwordLaunch.arguments, isNot(contains('-i')));
     },
   );

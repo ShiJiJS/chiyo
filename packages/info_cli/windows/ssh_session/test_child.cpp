@@ -60,8 +60,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     return Child(self, L"ask", false);
   }
   if (mode == L"copy") helper = Env(L"CHIYO_QA_HELPER_COPY");
-  if (mode == L"unsupported") return Child(helper, L"Password:", true);
+  if (mode == L"pam-password") return Child(helper, L"Password: ", true);
+  if (mode == L"pam-host-prefix") return Child(helper, L"(fixture@code-server.internal) Password: ", true);
+  if (mode == L"unsupported") return Child(helper, L"Verification code: ", true);
+  if (mode == L"otp") return Child(helper, L"Enter OTP: ", true);
+  if (mode == L"token") return Child(helper, L"Security token password: ", true);
+  if (mode == L"retype") return Child(helper, L"Retype new password: ", true);
+  if (mode == L"confirm") return Child(helper, L"Confirm password: ", true);
+  if (mode == L"multiline") return Child(helper, L"Password:\nExtra", true);
+  if (mode == L"passphrase") return Child(helper, L"Enter passphrase for key 'id_ed25519': ", true);
+  if (mode == L"new-password") return Child(helper, L"(fixture@127.0.0.1) New password: ", true);
+  if (mode == L"yes-no") return Child(helper, L"Are you sure you want to continue connecting (yes/no)? ", true);
   int code = Child(helper, L"fixture@127.0.0.1's password: ", true);
-  if (mode == L"repeat" && !code) code = Child(helper, L"fixture@127.0.0.1's password: ", true);
+  if (mode == L"repeat" && !code) code = Child(helper, L"(fixture@127.0.0.1) Password: ", true);
+  if (mode == L"repeat-mfa" && !code) code = Child(helper, L"(fixture@127.0.0.1) Verification code: ", true);
   return code;
 }

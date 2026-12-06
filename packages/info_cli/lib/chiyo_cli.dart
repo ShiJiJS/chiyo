@@ -972,6 +972,14 @@ class ChiyoCli {
             '原来的输入框已失效，请重新选择并申请。',
           5 => '本次交付未完成，请查看原操作和清理状态。',
           8 => '内容或版本已变化；请核对原记录，不要直接重复提交。',
+          7
+              when i.path == 'ssh open' &&
+                  data['cause'] == 'ssh_login_challenge_repeated' =>
+            'SSH 登录需要二次验证或多次交互问答（如 2FA 验证码或改密），已安全拒答且未继续发送密码。',
+          7
+              when i.path == 'ssh open' &&
+                  data['cause'] == 'ssh_login_challenge_unsupported' =>
+            'SSH 登录遇到非标准密码提示（如验证码、私钥口令或改密），需要人工交互；已安全拒答且未发送密码。',
           7 => '结果尚未确认，请查询原操作，不要重新提交或执行。',
           _ => '本次操作未完成。',
         },

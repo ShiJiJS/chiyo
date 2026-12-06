@@ -34,7 +34,14 @@ class SshSession {
     }
     transport.output.listen(_receive, onError: (_) => _lost(), onDone: _lost);
     transport.diagnostics.listen((bytes) {
-      if (!_transportEnded) _append(_diagnosticFilter.add(bytes));
+      if (_transportEnded) return;
+      final filtered = _diagnosticFilter.add(bytes);
+      if (state == 'opening' &&
+          _openingDiagnostics.length < 4096 &&
+          filtered.isNotEmpty) {
+        _openingDiagnostics.write(utf8.decode(filtered, allowMalformed: true));
+      }
+      _append(filtered);
     }, onError: (_) {});
     unawaited(transport.exitCode.then((_) => _lost(), onError: (_) => _lost()));
   }
@@ -52,6 +59,7 @@ class SshSession {
   final _secretDigests = <String>{};
   final _chunks = <({int cursor, String text, int size, String? runId})>[];
   final _terminalBytes = <int>[];
+  final _openingDiagnostics = StringBuffer();
   List<int> _frame = [];
   final CredentialOutputFilter _filter = CredentialOutputFilter(const []);
   final CredentialOutputFilter _diagnosticFilter = CredentialOutputFilter(const []);
@@ -203,9 +211,16 @@ class SshSession {
     _append(_filter.finish());
     _append(_diagnosticFilter.finish());
     if (!_ready.isCompleted) {
-      _ready.completeError(
-        const SshTransportFailure('remote_capability_unavailable'),
-      );
+      final diag = _openingDiagnostics.toString();
+      final failureCode = diag.contains('ssh_login_challenge_repeated')
+          ? 'ssh_login_challenge_repeated'
+          : diag.contains('ssh_login_challenge_unsupported')
+          ? 'ssh_login_challenge_unsupported'
+          : 'remote_capability_unavailable';
+      if (failureCode != 'remote_capability_unavailable') {
+        closeReason ??= failureCode;
+      }
+      _ready.completeError(SshTransportFailure(failureCode));
     }
     for (final pending in _pending.values) {
       pending.complete({'status': 'operation_unknown'});

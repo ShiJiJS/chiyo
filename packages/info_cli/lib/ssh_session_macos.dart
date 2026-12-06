@@ -81,6 +81,9 @@ class _MacProcess implements SshTransportProcess {
                 case 'exit':
                   _reportedExit = value['exitCode'] as int;
                 case 'failure':
+                  if (value['code'] is String && !_ended) {
+                    _diagnostics.add(utf8.encode('${value['code']}\n'));
+                  }
                   _fail();
                 default:
                   throw const FormatException();
