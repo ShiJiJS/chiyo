@@ -30,7 +30,7 @@ while ($ancestor) {
 }
 if (Test-Path -LiteralPath $install) {
     if ((Get-Item -LiteralPath $install -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked installation directory.' }
-    $existing = Get-Content -LiteralPath (Join-Path $install 'installation.json') -Raw | ConvertFrom-Json
+    $existing = Get-Content -LiteralPath (Join-Path $install 'installation.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($existing.product -ne 'Agent Info Manage') { throw 'Destination is not a managed Agent Info installation.' }
     $unknown = @(Get-ChildItem -LiteralPath $install -Force | Where-Object { $_.Name -notin @('current','package','installation.json','预览说明.txt') })
     if ($unknown.Count) { throw 'Unmanaged files in installation directory; keep them unchanged.' }
@@ -67,7 +67,7 @@ try {
     } finally { $zip.Dispose() }
     Expand-Archive -LiteralPath $archive -DestinationPath $stage
     $payload = Join-Path $stage 'AgentInfoManage'
-    $manifest = Get-Content -LiteralPath (Join-Path $payload 'manifest.json') -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath (Join-Path $payload 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.product -ne 'Agent Info Manage' -or $manifest.sourceDirty -or $manifest.architecture -ne 'windows-x64') { throw 'Invalid package identity.' }
     if ($manifest.PSObject.Properties['displayName']) {
         if ($manifest.displayName -ne '知予') { throw 'Unexpected application display name.' }

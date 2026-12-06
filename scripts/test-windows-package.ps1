@@ -31,7 +31,7 @@ $priorPath = $env:PATH
 try {
     Expand-Archive -LiteralPath $archive -DestinationPath $testRoot
     $payload = Join-Path $testRoot 'AgentInfoManage'
-    $manifest = Get-Content -LiteralPath (Join-Path $payload 'manifest.json') -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath (Join-Path $payload 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.PSObject.Properties['displayName']) {
         if ($manifest.displayName -ne '知予') { throw 'Unexpected application display name.' }
         & (Join-Path $PSScriptRoot 'test-windows-branding.ps1') -Executable (Join-Path $payload 'app/info_desktop.exe') -Icon (Join-Path $payload 'app/chiyo.ico')

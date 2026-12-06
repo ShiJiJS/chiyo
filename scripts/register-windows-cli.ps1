@@ -28,8 +28,8 @@ function Get-ChiyoInstalledCliDirectory {
         if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked CLI installation path is unsupported.' }
         $ancestor = $ancestor.Parent
     }
-    $receipt = Get-Content -LiteralPath (Join-Path $install 'installation.json') -Raw | ConvertFrom-Json
-    $manifest = Get-Content -LiteralPath (Join-Path $install 'current/manifest.json') -Raw | ConvertFrom-Json
+    $receipt = Get-Content -LiteralPath (Join-Path $install 'installation.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath (Join-Path $install 'current/manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($receipt.product -ne 'Agent Info Manage' -or $manifest.product -ne $receipt.product -or
         $manifest.sourceDirty -or $manifest.architecture -ne 'windows-x64' -or
         $manifest.sourceCommit -ne $receipt.sourceCommit -or $manifest.cliEntrypoint -ne 'cli/chiyo.exe') {

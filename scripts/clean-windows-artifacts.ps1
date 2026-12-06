@@ -17,13 +17,13 @@ $keptPaths = @($KeepPath | ForEach-Object {
 })
 $install = [IO.Path]::GetFullPath($InstallDirectory)
 if ($install.StartsWith("$project\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Keep the installation outside the source checkout.' }
-$receipt = Get-Content -LiteralPath (Join-Path $install 'installation.json') -Raw | ConvertFrom-Json
+$receipt = Get-Content -LiteralPath (Join-Path $install 'installation.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($receipt.product -ne 'Agent Info Manage') { throw 'No verified external installation; keep build outputs.' }
 $archive = Join-Path $install "package/$($receipt.archiveName)"
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $receipt.archiveSha256) {
     throw 'Installed archive checksum mismatch; keep build outputs.'
 }
-$manifest = Get-Content -LiteralPath (Join-Path $install 'current/manifest.json') -Raw | ConvertFrom-Json
+$manifest = Get-Content -LiteralPath (Join-Path $install 'current/manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($entry in $manifest.files) {
     $file = [IO.Path]::GetFullPath((Join-Path $install "current/$($entry.path)"))
     if (-not $file.StartsWith("$install\current\", [StringComparison]::OrdinalIgnoreCase) -or
