@@ -593,7 +593,7 @@ class SshSessionHost {
         target: target,
         executable: executable,
         knownHostsPath: '${lease.path}/known-hosts',
-        emptyConfigPath: '${lease.path}/global-known-hosts',
+        globalKnownHostsPath: '${lease.path}/global-known-hosts',
         privateKeyPath: target.authentication == 'publickey'
             ? '${lease.path}/credential.bin'
             : null,

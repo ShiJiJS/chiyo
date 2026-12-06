@@ -29,58 +29,131 @@ String _configPath(String value, {bool expandTokens = false}) {
   return '"${path.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';
 }
 
+const _strippedSshEnvironmentKeys = <String>{
+  'chiyo_session_token',
+  'ssh_askpass',
+  'ssh_askpass_require',
+  'chiyo_ssh_socket',
+  'chiyo_ssh_askpass_pipe',
+};
+
+String? _lookupEnvCaseInsensitive(Map<String, String> env, String key) {
+  final target = key.toLowerCase();
+  for (final entry in env.entries) {
+    if (entry.key.toLowerCase() == target) return entry.value;
+  }
+  return null;
+}
+
+/// Preserves standard user environment (including HOME/USERPROFILE/PATH/SSH_AUTH_SOCK)
+/// so OpenSSH can read ~/.ssh/config and run ProxyJump/ProxyCommand helpers, while
+/// stripping Chiyo session tokens and stale askpass hooks.
+Map<String, String> buildSshSessionEnvironment(
+  Map<String, String> baseEnvironment, {
+  bool? isWindows,
+  String? fallbackTempPath,
+}) {
+  final windows = isWindows ?? Platform.isWindows;
+  final tempPath = fallbackTempPath ?? Directory.systemTemp.path;
+  final result = <String, String>{};
+  final seenLower = <String>{};
+
+  for (final entry in baseEnvironment.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (key.isEmpty ||
+        key.contains('=') ||
+        key.contains('\u0000') ||
+        value.contains('\u0000')) {
+      continue;
+    }
+    final lower = key.toLowerCase();
+    if (_strippedSshEnvironmentKeys.contains(lower)) continue;
+    if (windows && !seenLower.add(lower)) continue;
+    result[key] = value;
+    seenLower.add(lower);
+  }
+
+  if (windows) {
+    final system = _lookupEnvCaseInsensitive(result, 'SystemRoot');
+    final programData = _lookupEnvCaseInsensitive(result, 'ProgramData');
+    if (programData == null || programData.isEmpty) {
+      throw const SshTransportFailure('ssh_windows_programdata_missing');
+    }
+    if (!seenLower.contains('systemroot') &&
+        system != null &&
+        system.isNotEmpty) {
+      result['SystemRoot'] = system;
+      seenLower.add('systemroot');
+    }
+    if (!seenLower.contains('windir') && system != null && system.isNotEmpty) {
+      result['WINDIR'] = system;
+      seenLower.add('windir');
+    }
+    if ((!seenLower.contains('path') ||
+            (_lookupEnvCaseInsensitive(result, 'PATH')?.isEmpty ?? true)) &&
+        system != null &&
+        system.isNotEmpty) {
+      result['PATH'] = '$system\\System32';
+      seenLower.add('path');
+    }
+    if (!seenLower.contains('temp')) {
+      result['TEMP'] = tempPath;
+      seenLower.add('temp');
+    }
+    if (!seenLower.contains('tmp')) {
+      result['TMP'] = tempPath;
+      seenLower.add('tmp');
+    }
+  } else {
+    if (!seenLower.contains('path') ||
+        (_lookupEnvCaseInsensitive(result, 'PATH')?.isEmpty ?? true)) {
+      result['PATH'] =
+          '/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin';
+    }
+    if (!seenLower.contains('lang')) {
+      result['LANG'] = 'C.UTF-8';
+    }
+    if (!seenLower.contains('tmpdir')) {
+      result['TMPDIR'] = tempPath;
+    }
+  }
+  return result;
+}
+
 /// Config and target arguments are constructed here, never appended by Agents.
-/// OpenSSH's first-value-wins options cannot be overridden by user config.
+/// User ~/.ssh/config, ProxyJump, ProxyCommand and ssh-agent remain enabled;
+/// OpenSSH's first-value-wins options protect host key verification and auth mode.
 SshTransportLaunch sshSessionLaunch({
   required SshSessionTarget target,
   required String executable,
   required String knownHostsPath,
-  required String emptyConfigPath,
+  required String globalKnownHostsPath,
   String? privateKeyPath,
+  Map<String, String>? baseEnvironment,
   Future<void> Function(int processId, String processIdentity)?
   onProcessCreated,
   required SshLoginChallengeHandler onLoginChallenge,
 }) {
   if (!File(executable).isAbsolute ||
       !File(knownHostsPath).isAbsolute ||
-      !File(emptyConfigPath).isAbsolute ||
+      !File(globalKnownHostsPath).isAbsolute ||
       (target.authentication == 'publickey') != (privateKeyPath != null)) {
     throw const SshTransportFailure('invalid_ssh_launch');
   }
   final source = sshSessionRemoteSource;
-  final system = Platform.environment['SystemRoot'];
-  final programData = Platform.environment['ProgramData'];
-  if (Platform.isWindows && (programData == null || programData.isEmpty)) {
-    throw const SshTransportFailure('ssh_windows_programdata_missing');
-  }
-  final environment = Platform.isWindows
-      ? <String, String>{
-          'SystemRoot': ?system,
-          'WINDIR': ?system,
-          'ProgramData': programData!,
-          'PATH': '$system\\System32',
-          'TEMP': Directory.systemTemp.path,
-          'TMP': Directory.systemTemp.path,
-        }
-      : <String, String>{
-          'PATH': '/usr/bin:/bin',
-          'HOME': File(knownHostsPath).parent.path,
-          'LANG': 'C.UTF-8',
-          'TMPDIR': Directory.systemTemp.path,
-        };
+  final environment = buildSshSessionEnvironment(
+    baseEnvironment ?? Platform.environment,
+  );
   return SshTransportLaunch(
     executable: executable,
     arguments: [
-      '-F',
-      emptyConfigPath,
       '-T',
       '-p',
       '${target.port}',
       '-oStrictHostKeyChecking=yes',
       '-oUserKnownHostsFile=${_configPath(knownHostsPath, expandTokens: true)}',
-      '-oGlobalKnownHostsFile=${_configPath(emptyConfigPath)}',
-      '-oIdentitiesOnly=yes',
-      '-oIdentityAgent=none',
+      '-oGlobalKnownHostsFile=${_configPath(globalKnownHostsPath)}',
       '-oKbdInteractiveAuthentication=no',
       '-oNumberOfPasswordPrompts=1',
       '-oControlMaster=no',
@@ -89,8 +162,6 @@ SshTransportLaunch sshSessionLaunch({
       '-oForwardAgent=no',
       '-oForwardX11=no',
       '-oPermitLocalCommand=no',
-      '-oProxyCommand=none',
-      '-oProxyJump=none',
       '-oConnectTimeout=15',
       '-oServerAliveInterval=15',
       '-oServerAliveCountMax=2',
@@ -99,6 +170,7 @@ SshTransportLaunch sshSessionLaunch({
         '-oPubkeyAuthentication=no',
         '-oPasswordAuthentication=yes',
       ] else ...[
+        '-oIdentitiesOnly=yes',
         '-oPreferredAuthentications=publickey',
         '-oPasswordAuthentication=no',
         '-oPubkeyAuthentication=yes',

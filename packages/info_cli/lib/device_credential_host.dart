@@ -10,6 +10,8 @@ import 'credential_execution_host.dart';
 import 'device_credential_journal.dart';
 import 'private_device_state.dart';
 import 'runtime_worker_command.dart';
+import 'ssh_session_launch.dart';
+import 'ssh_session_transport.dart';
 
 String _hash(String value) => sha256.convert(utf8.encode(value)).toString();
 String _proof() => base64Url
@@ -246,33 +248,24 @@ final class DeviceCredentialHost {
     final worker = await RuntimeWorkerCommand.resolve(
       workerExecutable: workerExecutable,
     );
-    final system = Platform.isWindows
-        ? Platform.environment['SystemRoot']
-        : null;
-    if (Platform.isWindows && (system == null || system.isEmpty)) {
+    final Map<String, String> environment;
+    try {
+      environment = buildSshSessionEnvironment(Platform.environment);
+    } on SshTransportFailure {
       throw const CredentialUseFailure('service_unavailable');
     }
-    final environment = Platform.isWindows
-        ? <String, String>{
-            'SystemRoot': system!,
-            'WINDIR': system,
-            // Windows OpenSSH initializes ProgramData before its stdio layer.
-            'ProgramData': ?Platform.environment['ProgramData'],
-            'COMSPEC': '$system\\System32\\cmd.exe',
-            'PATH': '$system\\System32',
-            'HOME': file.parent.path,
-            'USERPROFILE': file.parent.path,
-            'APPDATA': file.parent.path,
-            'LOCALAPPDATA': file.parent.path,
-            'TEMP': Directory.systemTemp.path,
-            'TMP': Directory.systemTemp.path,
-          }
-        : <String, String>{
-            'PATH': '/usr/bin:/bin',
-            'HOME': file.parent.path,
-            'TMPDIR': Directory.systemTemp.path,
-            'LANG': 'C.UTF-8',
-          };
+    if (Platform.isWindows) {
+      final system = environment.entries
+          .where((entry) => entry.key.toLowerCase() == 'systemroot')
+          .map((entry) => entry.value)
+          .firstOrNull;
+      if (system == null || system.isEmpty) {
+        throw const CredentialUseFailure('service_unavailable');
+      }
+      if (!environment.keys.any((key) => key.toLowerCase() == 'comspec')) {
+        environment['COMSPEC'] = '$system\\System32\\cmd.exe';
+      }
+    }
     final process = await Process.start(
       worker.executable,
       [...worker.arguments, '--credential-execution-host'],

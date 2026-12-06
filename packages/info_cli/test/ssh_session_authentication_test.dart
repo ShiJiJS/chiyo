@@ -56,7 +56,7 @@ void main() {
             ? '${Platform.environment['SystemRoot']}\\System32\\OpenSSH\\ssh.exe'
             : '/usr/bin/ssh',
         knownHostsPath: facts['knownHosts'] as String,
-        emptyConfigPath: empty.path,
+        globalKnownHostsPath: empty.path,
         onLoginChallenge: (_) async {
           challenges++;
           return null; // The fixture never receives credential material.
