@@ -287,9 +287,7 @@ void main() {
       );
       expect(done['state'], 'ready');
       expect(done, isNot(contains('path')));
-      agent.close();
       await reopen();
-      agent = proxyA.client;
       expect(delivery(await command('fetch', fetch)), done);
       expect(delivery(await watch())['state'], 'ready');
       final privateRecord =
@@ -335,9 +333,7 @@ void main() {
         (await agent.call('/session/end', {'endCapability': end}))['status'],
         'ended',
       );
-      agent.close();
       await reopen();
-      agent = proxyA.client;
       expect(
         (await command('download', {'deliveryId': endedId}))['errorCode'],
         'session_ended',
