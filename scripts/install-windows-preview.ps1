@@ -61,7 +61,7 @@ try {
         foreach ($entry in $zip.Entries) {
             $full = [IO.Path]::GetFullPath((Join-Path $stage $entry.FullName))
             if (-not $full.StartsWith("$stage\", [StringComparison]::OrdinalIgnoreCase) -or
-                -not $entry.FullName.StartsWith('AgentInfoManage/') -or
+                -not $entry.FullName.Replace('\', '/').StartsWith('AgentInfoManage/') -or
                 (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) { throw 'Unsafe archive entry.' }
         }
     } finally { $zip.Dispose() }
