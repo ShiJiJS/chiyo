@@ -73,8 +73,9 @@ def assemble(destination):
     aws = next(row for row in lock['tools'] if row['id'] == 'aws-cli')
     # Pass the public fixed path through an environment variable, never inject
     # it into PowerShell code. Get-AuthenticodeSignature does not run the MSI.
+    shell = shutil.which('pwsh.exe') or shutil.which('powershell.exe') or 'powershell.exe'
     signed = subprocess.check_output([
-        'pwsh.exe', '-NoProfile', '-NonInteractive', '-Command',
+        shell, '-NoProfile', '-NonInteractive', '-Command',
         '$ErrorActionPreference="Stop"; $s=Get-AuthenticodeSignature -LiteralPath $env:CHIYO_TOOL_MSI; '
         '@{status=$s.Status.ToString();thumbprint=$s.SignerCertificate.Thumbprint;'
         'subject=$s.SignerCertificate.Subject}|ConvertTo-Json -Compress'],
