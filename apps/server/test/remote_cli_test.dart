@@ -215,7 +215,15 @@ void main() {
           '--field',
           item.fields.first.id,
         ], sessionToken: sessionToken);
-        expect(pendingCode, isNot(0), reason: jsonEncode(pendingRead));
+        expect(pendingCode, 0, reason: jsonEncode(pendingRead));
+        expect(
+          (pendingRead['data'] as Map<String, dynamic>)['status'],
+          'pending',
+        );
+        expect(
+          pendingRead['data'] as Map<String, dynamic>,
+          isNot(contains('value')),
+        );
 
         final review = approvalDetailFromJson(
           await owner.request(

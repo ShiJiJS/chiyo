@@ -245,7 +245,7 @@ void main() {
         'unauthorized',
       );
       final wrongDevice = await otherDevice.call('/information-file/download', {
-        'sessionSecret': session,
+        'sessionSecret': 'invalid-session-secret',
         'protocolVersion': 2,
         'command': 'file-download',
         'deliveryId': id,
