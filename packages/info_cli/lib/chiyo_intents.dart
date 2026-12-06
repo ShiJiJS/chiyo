@@ -100,6 +100,10 @@ class ChiyoIntentStore {
     if (Platform.isWindows) {
       WindowsPrivateFiles.directory(dir);
     } else {
+      if (!await dir.parent.exists()) {
+        await dir.parent.create(recursive: true);
+        await Process.run('/bin/chmod', ['700', dir.parent.path]);
+      }
       // The parent is already private. Set the mode at directory creation,
       // rather than exposing a chmod window to another first sender.
       await Process.run('/bin/mkdir', ['-m', '700', dir.path]);

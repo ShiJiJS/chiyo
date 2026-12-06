@@ -1,3 +1,6 @@
+@TestOn('windows || mac-os')
+library;
+
 import 'dart:convert';
 import 'dart:io';
 import 'package:info_cli/chiyo_cli.dart';

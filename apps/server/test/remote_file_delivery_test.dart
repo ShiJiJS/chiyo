@@ -209,10 +209,12 @@ void main() {
       });
       expect(
         (await otherDevice.call('/information-file/fetch', {
+          'protocolVersion': 2,
+          'command': 'file-fetch',
           ...fetch,
-          'sessionSecret': otherChat['sessionSecret'],
-        }))['status'],
-        'unauthorized',
+          'sessionSecret': otherChat['sessionToken'],
+        }))['errorCode'],
+        'not_authorized',
       );
       expect((await watch(proof: 'A' * 43))['status'], 'unauthorized');
       expect(

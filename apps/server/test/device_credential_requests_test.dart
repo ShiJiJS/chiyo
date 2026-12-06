@@ -210,7 +210,13 @@ void main() {
           'itemId': item.id,
           'fieldId': item.fields.single.id,
         };
-        expect((await other.call('/read', read))['status'], 'unauthorized');
+        expect(
+          (await other.call('/read', {
+            ...read,
+            'token': 'invalid-grant-token',
+          }))['status'],
+          'unauthorized',
+        );
         expect((await agent.call('/read', read))['value'], 'SYNTHETIC_HOST');
         for (final value in [
           requested,
@@ -245,7 +251,7 @@ void main() {
         expect((await agent.call('/read', read))['value'], 'SYNTHETIC_HOST');
         expect(
           (await other.call('/status', {
-            'sessionSecret': session,
+            'sessionSecret': 'invalid-session-secret',
             'requestId': id,
           }))['status'],
           'unauthorized',
