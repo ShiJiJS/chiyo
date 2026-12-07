@@ -171,14 +171,7 @@ class SshSessionHost {
           'status': 'ok',
           'localHost': true,
           'background': true,
-          'remoteRequirements': [
-            'python3',
-            'bash',
-            'pty',
-            'unix-peer-credentials',
-            'descendant-subreaper',
-            'kernel-children',
-          ],
+          'remoteRequirements': ['posix-shell', 'pty'],
           'fullScreenRendering': false,
         };
       }
@@ -211,6 +204,25 @@ class SshSessionHost {
           }
           entry.reserving = true;
           try {
+            final sudoRequest = input['sudoRequestId'] as String?;
+            if (sudoRequest != null) {
+              return await _operate(
+                entry,
+                input,
+                'credential',
+                () => throw StateError('claim gate'),
+                request: sudoRequest,
+                materialWork: (secret, _) => session.run(
+                  input['operationId'] as String,
+                  input['text'] as String,
+                  sudoSecret: secret,
+                  authorizeSudoDelivery: () async {
+                    await _grant(entry.controller, entry.request);
+                    await _grant(entry.controller, sudoRequest);
+                  },
+                ),
+              );
+            }
             return await _operate(
               entry,
               input,
@@ -235,28 +247,7 @@ class SshSessionHost {
             ),
           );
         case 'ssh-credential-use':
-          final receiver = session.status()['run'] as Map?;
-          final action = (receiver?['credentialReceiver'] as Map?)?['actionId'];
-          if (receiver?['runId'] != input['runId'] ||
-              action != input['actionId'] ||
-              entry.receiverRequests[input['requestId']] !=
-                  '${input['runId']}:${input['actionId']}') {
-            return {'status': 'stale_receiver'};
-          }
-          return await _operate(
-            entry,
-            input,
-            'credential',
-            () => throw StateError('claim gate'),
-            request: input['requestId'] as String,
-            materialWork: (secret, deliveryGuard) => session.credential(
-              input['runId'] as String,
-              input['operationId'] as String,
-              input['actionId'] as String,
-              () async => secret,
-              authorizeDelivery: deliveryGuard,
-            ),
-          );
+          return {'status': 'unsupported_capability'};
         default:
           throw const SshTransportFailure('invalid_request');
       }
@@ -470,14 +461,20 @@ class SshSessionHost {
     record,
   ) async {
     final operation = input['operationId'] as String;
-    final runId = kind == 'run' ? operation : input['runId'] as String;
+    final runId =
+        kind == 'run' || (kind == 'credential' && input['command'] == 'ssh-run')
+        ? operation
+        : input['runId'] as String;
+    final actionId =
+        input['actionId'] as String? ??
+        (kind == 'credential' ? operation : null);
     final targetRequest = request ?? entry.request;
     final context = SshSessionOperationContext(
       kind: kind,
       sessionId: entry.session.id,
       runId: runId,
-      actionId: input['actionId'] as String?,
-      digest: _hash(input['text'] ?? input['actionId']),
+      actionId: actionId,
+      digest: _hash(input['text'] ?? actionId),
       byteLength: input['text'] == null
           ? null
           : utf8.encode(input['text'] as String).length,
@@ -658,10 +655,8 @@ class SshSessionHost {
         await maintain();
       }),
     );
-    var phase = 'bootstrap';
+    var phase = 'ready';
     try {
-      await transport.send(sshSessionRemoteSource);
-      phase = 'ready';
       await session.ready.timeout(const Duration(seconds: 30));
       final result = {
         'status': 'ready',
@@ -695,12 +690,6 @@ class SshSessionHost {
     Map<String, dynamic> input,
   ) async {
     await _grant(entry.controller, entry.request);
-    final run = entry.session.status()['run'] as Map?;
-    final receiver = run?['credentialReceiver'] as Map?;
-    if (run?['runId'] != input['runId'] ||
-        receiver?['actionId'] != input['actionId']) {
-      return {'status': 'stale_receiver'};
-    }
     final target = SshSessionTarget(
       host: entry.target.host,
       port: entry.target.port,
@@ -735,10 +724,6 @@ class SshSessionHost {
         },
       });
     }
-    if (response['requestId'] is String) {
-      entry.receiverRequests[response['requestId'] as String] =
-          '${input['runId']}:${input['actionId']}';
-    }
     return response;
   }
 
@@ -757,6 +742,5 @@ class _Entry {
   final SshSession session;
   final String controller, request;
   final SshSessionTarget target;
-  final receiverRequests = <String, String>{};
   bool reserving = false;
 }

@@ -39,6 +39,14 @@ void main() {
         privateKeyPath: key,
         onLoginChallenge: (_) async => null,
       );
+      expect(pubkeyLaunch.arguments, contains('-tt'));
+      expect(pubkeyLaunch.arguments, isNot(contains('-T')));
+      expect(
+        pubkeyLaunch.arguments.any((arg) => arg.contains('python3')),
+        isFalse,
+      );
+      expect(pubkeyLaunch.arguments.last, 'deploy@my-jump-box');
+      expect(pubkeyLaunch.environment['TERM'], 'dumb');
       expect(pubkeyLaunch.arguments, isNot(contains('-F')));
       expect(pubkeyLaunch.arguments, isNot(contains('-oProxyJump=none')));
       expect(pubkeyLaunch.arguments, isNot(contains('-oProxyCommand=none')));
@@ -67,6 +75,14 @@ void main() {
         globalKnownHostsPath: globalHosts.path,
         onLoginChallenge: (_) async => null,
       );
+      expect(passwordLaunch.arguments, contains('-tt'));
+      expect(passwordLaunch.arguments, isNot(contains('-T')));
+      expect(
+        passwordLaunch.arguments.any((arg) => arg.contains('python3')),
+        isFalse,
+      );
+      expect(passwordLaunch.arguments.last, 'deploy@my-jump-box');
+      expect(passwordLaunch.environment['TERM'], 'dumb');
       expect(passwordLaunch.arguments, isNot(contains('-F')));
       expect(passwordLaunch.arguments, isNot(contains('-oProxyJump=none')));
       expect(passwordLaunch.arguments, isNot(contains('-oProxyCommand=none')));

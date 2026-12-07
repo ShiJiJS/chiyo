@@ -1,25 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:info_core/info_core.dart';
-import 'ssh_session_remote_source.dart';
 import 'ssh_session_transport.dart';
-
-/// A short command keeps Windows CreateProcess safely below its argv limit.
-/// os.read requests only the remaining source bytes; protocol data is never
-/// prefetched into a Python buffered reader and lost. No secret is in the source.
-const sshSessionBootstrap = '''import os,sys
-n=int(sys.argv[1])
-if not 1 <= n <= 262144: raise SystemExit(78)
-b=bytearray()
-while len(b)<n:
- c=os.read(0,n-len(b))
- if not c: raise SystemExit(78)
- b.extend(c)
-CHIYO_SOURCE=b.decode('utf-8')
-exec(compile(CHIYO_SOURCE,'<chiyo-session>','exec'))''';
-List<int> get sshSessionRemoteSource =>
-    base64Decode(sshSessionRemoteSourceBase64);
-String _quote(String value) => "'${value.replaceAll("'", "'\\''")}'";
 
 // -o values pass through OpenSSH's config parser after native argv parsing.
 // Keep each path one config value. Only UserKnownHostsFile expands tokens.
@@ -123,7 +104,7 @@ Map<String, String> buildSshSessionEnvironment(
 
 /// Config and target arguments are constructed here, never appended by Agents.
 /// User ~/.ssh/config, ProxyJump, ProxyCommand and ssh-agent remain enabled;
-/// OpenSSH's first-value-wins options protect host key verification and auth mode.
+/// OpenSSH opens a native remote PTY login shell with zero remote Python helper.
 SshTransportLaunch sshSessionLaunch({
   required SshSessionTarget target,
   required String executable,
@@ -141,14 +122,17 @@ SshTransportLaunch sshSessionLaunch({
       (target.authentication == 'publickey') != (privateKeyPath != null)) {
     throw const SshTransportFailure('invalid_ssh_launch');
   }
-  final source = sshSessionRemoteSource;
   final environment = buildSshSessionEnvironment(
     baseEnvironment ?? Platform.environment,
   );
+  // Request a minimal non-ANSI terminal so remote shells suppress bracketed
+  // paste and control-sequence noise while retaining full PTY semantics.
+  environment.removeWhere((key, _) => key.toLowerCase() == 'term');
+  environment['TERM'] = 'dumb';
   return SshTransportLaunch(
     executable: executable,
     arguments: [
-      '-T',
+      '-tt',
       '-p',
       '${target.port}',
       '-oStrictHostKeyChecking=yes',
@@ -180,7 +164,6 @@ SshTransportLaunch sshSessionLaunch({
       ],
       '--',
       '${target.user}@${target.host}',
-      'python3 -u -c ${_quote(sshSessionBootstrap)} ${source.length}',
     ],
     environment: environment,
     onProcessCreated: onProcessCreated,

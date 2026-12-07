@@ -13,7 +13,6 @@ extension _ChiyoSsh on ChiyoCli {
       'run',
       'input',
       'credential-request',
-      'credential-use',
     }.contains(action);
     final input = <String, dynamic>{'command': 'ssh-$action'};
     if (action == 'request' || action == 'credential-request') {
@@ -105,24 +104,21 @@ extension _ChiyoSsh on ChiyoCli {
     if (!{'request', 'open', 'capabilities'}.contains(action)) {
       input['sessionId'] = _required(i, 'session');
     }
-    if (action == 'open' || action == 'credential-use') {
+    if (action == 'open') {
       input['requestId'] = _required(i, 'request');
     }
-    if ({
-      'input',
-      'interrupt',
-      'credential-request',
-      'credential-use',
-    }.contains(action)) {
+    if ({'input', 'interrupt'}.contains(action)) {
       input['runId'] = _required(i, 'run');
     }
     if ((action == 'status' || action == 'output') && o['run'] != null) {
       input['runId'] = o['run'];
     }
-    if (action.startsWith('credential-')) {
-      input['actionId'] = _required(i, 'action');
+    if (action == 'run') {
+      input['text'] = _required(i, 'command');
+      if (o['sudo-request'] != null) {
+        input['sudoRequestId'] = _required(i, 'sudo-request');
+      }
     }
-    if (action == 'run') input['text'] = _required(i, 'command');
     if (action == 'input') {
       if ((o['text'] == null) == (o['key'] == null)) {
         throw const ChiyoUsageFailure('提供 --text 或 --key；普通文本可加 --enter。');

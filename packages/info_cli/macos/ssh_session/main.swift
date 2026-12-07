@@ -233,7 +233,10 @@ final class Broker {
     guard let path = launch["executable"] as? String,
           let arguments = launch["arguments"] as? [String],
           var environment = launch["environment"] as? [String: String],
-          path.hasPrefix("/"), arguments.contains("-T") else { throw NSError(domain: "invalid_launch", code: 1) }
+          path.hasPrefix("/"),
+          arguments.contains("-tt") || arguments.contains("-T") else {
+      throw NSError(domain: "invalid_launch", code: 1)
+    }
     root = "/tmp/chiyo-ssh-" + UUID().uuidString
     try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: false,
                                            attributes: [.posixPermissions: 0o700])

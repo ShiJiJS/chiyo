@@ -1,6 +1,5 @@
-"""Loopback-only keyboard-interactive authentication fixture; no shell or real credentials."""
+"""Loopback-only keyboard-interactive + native-PTY shell fixture; no real shell or credentials."""
 import argparse
-import base64
 import json
 from pathlib import Path
 import re
@@ -79,11 +78,12 @@ def main():
                 else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
             )
 
-        def check_channel_exec_request(self, channel, command):
-            cmd_text = command.decode('utf-8', errors='replace')
-            match = re.search(r'(\d+)\s*$', cmd_text)
-            expected_len = int(match.group(1)) if match else 0
+        def check_channel_pty_request(
+            self, channel, term, width, height, pixelwidth, pixelheight, modes
+        ):
+            return True
 
+        def check_channel_shell_request(self, channel):
             def run_single():
                 try:
                     channel.sendall(b'KBD_INTERACTIVE_OK\n')
@@ -93,58 +93,191 @@ def main():
                 finally:
                     channel.close()
 
-            def run_session():
-                try:
-                    received = 0
-                    while received < expected_len and not stop.is_set():
-                        chunk = channel.recv(min(32768, expected_len - received))
-                        if not chunk:
-                            return
-                        received += len(chunk)
-                    ready = json.dumps({
-                        'type': 'ready',
-                        'protocol': 1,
-                        'capabilities': {
-                            'controllingTerminal': True,
-                            'keyboardInteractive': True,
-                        },
-                    }) + '\n'
-                    channel.sendall(ready.encode('utf-8'))
+            def run_pty_shell():
+                cwd = '/home/fixture'
+                env = {}
+                buf = ''
+                waiting_input = False
+                waiting_sudo = False
+                sleeping = False
+                active_nonce = None
+                active_sudo_prompt = None
+                active_sudo_cmd = None
+                last_exit = 0
 
-                    buf = b''
+                def send(text):
+                    channel.sendall(text.encode('utf-8'))
+
+                try:
+                    send('Minimal POSIX Shell (no Python)\r\n$ ')
                     while not stop.is_set() and not channel.closed:
                         chunk = channel.recv(4096)
                         if not chunk:
                             break
-                        buf += chunk
-                        while b'\n' in buf:
-                            line, buf = buf.split(b'\n', 1)
-                            if not line.strip():
+                        # Handle Ctrl+C (0x03)
+                        if b'\x03' in chunk:
+                            if sleeping or waiting_input or waiting_sudo:
+                                sleeping = False
+                                waiting_input = False
+                                waiting_sudo = False
+                                last_exit = 130
+                                send('^C\r\n')
+                            chunk = chunk.replace(b'\x03', b'')
+                            if not chunk:
                                 continue
-                            msg = json.loads(line.decode('utf-8'))
-                            op = msg.get('op')
-                            req_id = msg.get('id')
-                            if op == 'run':
-                                run_id = msg['runId']
-                                channel.sendall(
-                                    (json.dumps({'type': 'reply', 'id': req_id, 'status': 'accepted'}) + '\n').encode('utf-8')
+                        # Handle EOF (0x04)
+                        if b'\x04' in chunk:
+                            if waiting_sudo:
+                                waiting_sudo = False
+                                last_exit = 1
+                                send('\r\nsudo: no password was provided\r\n')
+                                send(f'__CHIYO_END_{active_nonce}:1__\r\n')
+                                active_nonce = None
+                                active_sudo_prompt = None
+                            chunk = chunk.replace(b'\x04', b'')
+                            if not chunk:
+                                continue
+
+                        buf += chunk.decode('utf-8', errors='replace')
+
+                        if waiting_sudo:
+                            nl = buf.find('\n')
+                            if nl < 0:
+                                continue
+                            candidate = buf[:nl].replace('\r', '')
+                            buf = buf[nl + 1:]
+                            if candidate == 'synthetic-sudo-password':
+                                waiting_sudo = False
+                                last_exit = 0
+                                send(f'uid=0(root) cmd={active_sudo_cmd}\r\n')
+                                send(f'__CHIYO_END_{active_nonce}:0__\r\n')
+                                active_nonce = None
+                                active_sudo_prompt = None
+                            else:
+                                send(f'Sorry, try again.\r\n{active_sudo_prompt}')
+                            continue
+
+                        if waiting_input:
+                            nl = buf.find('\n')
+                            if nl < 0:
+                                continue
+                            ans = buf[:nl].replace('\r', '')
+                            buf = buf[nl + 1:]
+                            waiting_input = False
+                            last_exit = 0
+                            send(f'answered:{ans}\r\n')
+                            send(f'__CHIYO_END_{active_nonce}:0__\r\n')
+                            active_nonce = None
+                            continue
+
+                        ready_match = re.search(
+                            r"'__CHIYO_READY_'\s+'([0-9a-f]+)'", buf
+                        )
+                        if ready_match and '\n' in buf:
+                            nonce = ready_match.group(1)
+                            buf = ''
+                            send(f'\r\n__CHIYO_READY_{nonce}__\r\n')
+                            continue
+
+                        probe_match = re.search(
+                            r"__chiyo_ec=\$\?; printf '%s%s:%d__\\n' '__CHIYO_END_' '([0-9a-f]+)'",
+                            buf,
+                        )
+                        if probe_match and not buf.lstrip().startswith('{'):
+                            nonce = probe_match.group(1)
+                            buf = ''
+                            send(f'__CHIYO_END_{nonce}:{last_exit}__\r\n')
+                            active_nonce = None
+                            continue
+
+                        if buf.strip() == 'exit':
+                            channel.send_exit_status(0)
+                            return
+
+                        stripped_buf = buf.lstrip()
+                        if stripped_buf.startswith('{\n') and stripped_buf.endswith('}\n'):
+                            script = stripped_buf
+                            buf = ''
+                            start_match = re.search(
+                                r"'__CHIYO_START_'\s+'([0-9a-f]+)'", script
+                            )
+                            if not start_match:
+                                continue
+                            nonce = start_match.group(1)
+                            active_nonce = nonce
+                            send(f'__CHIYO_START_{nonce}__\r\n')
+
+                            sudo_match = re.search(
+                                r"__chiyo_sp='__CHIYO_SUDO_''([0-9a-f]+)__'", script
+                            )
+                            if sudo_match:
+                                sp = f'__CHIYO_SUDO_{sudo_match.group(1)}__'
+                                cmd_match = re.search(
+                                    r'sudo -S -p "\$__chiyo_sp" (.+)', script
                                 )
-                                out_b64 = base64.b64encode(b'KBD_INTERACTIVE_SESSION_OK\n').decode('ascii')
-                                channel.sendall(
-                                    (json.dumps({'type': 'output', 'runId': run_id, 'data': out_b64}) + '\n').encode('utf-8')
-                                )
-                                channel.sendall(
-                                    (json.dumps({'type': 'exited', 'runId': run_id, 'exitCode': 0, 'reusable': True}) + '\n').encode('utf-8')
-                                )
-                            elif op == 'close':
-                                channel.sendall(
-                                    (json.dumps({'type': 'reply', 'id': req_id, 'status': 'closed'}) + '\n').encode('utf-8')
-                                )
-                                channel.sendall(
-                                    (json.dumps({'type': 'closed'}) + '\n').encode('utf-8')
-                                )
-                                channel.send_exit_status(0)
-                                return
+                                cmd = (cmd_match.group(1) if cmd_match else '').strip()
+                                active_sudo_prompt = sp
+                                active_sudo_cmd = cmd
+                                if cmd == 'nopasswd-id':
+                                    last_exit = 0
+                                    send('uid=0(root) cached=true\r\n')
+                                    send(f'__CHIYO_END_{nonce}:0__\r\n')
+                                    active_nonce = None
+                                else:
+                                    waiting_sudo = True
+                                    send(sp)
+                                continue
+
+                            # Extract command line(s) between START printf and __chiyo_ec=$?
+                            lines = script.splitlines()
+                            body_lines = []
+                            in_body = False
+                            for line in lines:
+                                if "'__CHIYO_START_'" in line:
+                                    in_body = True
+                                    continue
+                                if line.strip() == '__chiyo_ec=$?':
+                                    break
+                                if in_body:
+                                    body_lines.append(line)
+                            cmd = '\n'.join(body_lines).strip()
+
+                            if cmd == 'ask-interactive':
+                                waiting_input = True
+                                send('proceed?')
+                                continue
+                            if cmd == 'sleep 30':
+                                sleeping = True
+                                send('sleeping\r\n')
+                                continue
+
+                            # Simple stateful POSIX evaluation for cd/export/pwd/echo/uname
+                            parts = [p.strip() for p in cmd.split('&&')]
+                            out_parts = []
+                            last_exit = 0
+                            for part in parts:
+                                if part.startswith('cd '):
+                                    cwd = part[3:].strip()
+                                elif part.startswith('export '):
+                                    kv = part[7:].strip()
+                                    if '=' in kv:
+                                        k, v = kv.split('=', 1)
+                                        env[k.strip()] = v.strip()
+                                elif part == 'pwd':
+                                    out_parts.append(cwd)
+                                elif part.startswith('echo '):
+                                    val = part[5:].strip()
+                                    for k, v in env.items():
+                                        val = val.replace(f'${k}', v)
+                                    out_parts.append(val)
+                                elif part.startswith('uname'):
+                                    out_parts.append('KBD_INTERACTIVE_SESSION_OK')
+                                else:
+                                    out_parts.append(f'ran:{part}')
+                            if out_parts:
+                                send('\r\n'.join(out_parts) + '\r\n')
+                            send(f'__CHIYO_END_{nonce}:{last_exit}__\r\n')
+                            active_nonce = None
                 except (EOFError, OSError, ValueError):
                     pass
                 finally:
@@ -153,8 +286,21 @@ def main():
                     except OSError:
                         pass
 
-            target = run_session if mode == 'session-password' else run_single
+            target = run_pty_shell if mode == 'session-password' else run_single
             threading.Thread(target=target, daemon=True).start()
+            return True
+
+        def check_channel_exec_request(self, channel, command):
+            def run():
+                try:
+                    channel.sendall(b'KBD_INTERACTIVE_OK\n')
+                    channel.send_exit_status(0)
+                except OSError:
+                    pass
+                finally:
+                    channel.close()
+
+            threading.Thread(target=run, daemon=True).start()
             return True
 
     def connection(client):

@@ -4,55 +4,243 @@ import 'package:info_cli/ssh_session.dart';
 import 'package:info_cli/ssh_session_transport.dart';
 import 'package:test/test.dart';
 
-class _Transport implements SshTransportProcess {
+/// Simulates a raw native-PTY POSIX shell over stdin/stdout (zero Python helper).
+class _FakePtyTransport implements SshTransportProcess {
+  _FakePtyTransport({
+    this.unmutedEcho = false,
+    this.sudoPassword = 'synthetic-sudo-secret',
+    this.sudoCached = false,
+    this.byteByByte = false,
+  });
+
+  final bool unmutedEcho;
+  final String sudoPassword;
+  final bool sudoCached;
+  final String motd = 'Welcome to minimal POSIX device\r\n\$ ';
+  final bool byteByByte;
+
   final out = StreamController<List<int>>();
   final diag = StreamController<List<int>>();
   final ended = Completer<int>();
-  final sent = <Map<String, dynamic>>[];
-  bool ackRuns = true;
-  void event(Map<String, Object?> value) =>
-      out.add(utf8.encode('${jsonEncode(value)}\n'));
-  void bytes(String run, List<int> bytes) =>
-      event({'type': 'output', 'runId': run, 'data': base64Encode(bytes)});
+  final rawSent = <String>[];
+  final sudoPasswordAttempts = <String>[];
+  bool inputClosed = false;
+
+  String _buffer = '';
+  bool _waitingInput = false;
+  bool _waitingSudo = false;
+  bool _sleeping = false;
+  String? _activeNonce;
+  String? _activeSudoPrompt;
+  String? _activeSudoCmd;
+  bool _echoMuted = false;
+
+  void emitRaw(List<int> bytes) {
+    if (out.isClosed) return;
+    if (byteByByte) {
+      for (final b in bytes) {
+        out.add([b]);
+      }
+    } else {
+      out.add(bytes);
+    }
+  }
+
+  void emitText(String text) => emitRaw(utf8.encode(text));
+
   @override
   Stream<List<int>> get output => out.stream;
   @override
   Stream<List<int>> get diagnostics => diag.stream;
   @override
   Future<int> get exitCode => ended.future;
-  @override
-  Future<void> send(List<int> bytes) async {
-    final value = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    sent.add(value);
-    if (value['op'] == 'run' && !ackRuns) return;
-    event({
-      'type': 'reply',
-      'id': value['id'],
-      'status': switch (value['op']) {
-        'credential' => 'delivered',
-        'close' => 'closed',
-        _ => 'accepted',
-      },
-    });
-  }
 
   @override
-  Future<void> closeInput() async {}
-  @override
-  Future<void> terminate() async {
+  Future<void> send(List<int> bytes) async {
+    final text = utf8.decode(bytes, allowMalformed: true);
+    rawSent.add(text);
+
+    // Handle Ctrl+C (0x03): mimics dash/bash aborting compound `{ ... }` block
+    // without executing the trailing end marker until probed.
+    if (bytes.length == 1 && bytes.first == 0x03) {
+      if (_sleeping || _waitingInput || _waitingSudo) {
+        _sleeping = false;
+        _waitingInput = false;
+        _waitingSudo = false;
+        emitText('^C\r\n');
+      }
+      return;
+    }
+
+    // Handle EOF (0x04) during sudo prompt (cancel without hanging).
+    if (bytes.length == 1 && bytes.first == 0x04) {
+      if (_waitingSudo) {
+        _waitingSudo = false;
+        emitText('\r\nsudo: no password was provided\r\n');
+        emitText('__CHIYO_END_$_activeNonce:1__\r\n');
+        _activeNonce = null;
+        _activeSudoPrompt = null;
+      }
+      return;
+    }
+
+    if (unmutedEcho || !_echoMuted) {
+      // Simulate raw PTY echo (which still never contains concatenated markers).
+      emitRaw(bytes);
+    }
+
+    _buffer += text;
+
+    if (_waitingSudo) {
+      final nl = _buffer.indexOf('\n');
+      if (nl < 0) return;
+      final candidate = _buffer.substring(0, nl).replaceAll('\r', '');
+      _buffer = _buffer.substring(nl + 1);
+      sudoPasswordAttempts.add(candidate);
+      if (candidate == sudoPassword) {
+        _waitingSudo = false;
+        emitText('SUDO_OK:$_activeSudoCmd\r\n');
+        emitText('__CHIYO_END_$_activeNonce:0__\r\n');
+        _activeNonce = null;
+        _activeSudoPrompt = null;
+      } else {
+        emitText('Sorry, try again.\r\n$_activeSudoPrompt');
+      }
+      return;
+    }
+
+    if (_waitingInput) {
+      final nl = _buffer.indexOf('\n');
+      if (nl < 0) return;
+      final answer = _buffer.substring(0, nl).replaceAll('\r', '');
+      _buffer = _buffer.substring(nl + 1);
+      _waitingInput = false;
+      emitText('answer:$answer\r\n');
+      emitText('__CHIYO_END_$_activeNonce:0__\r\n');
+      _activeNonce = null;
+      return;
+    }
+
+    // Check bootstrap handshake.
+    final readyMatch = RegExp(
+      r"'__CHIYO_READY_'\s+'([0-9a-f]+)'",
+    ).firstMatch(_buffer);
+    if (readyMatch != null && _buffer.contains('\n')) {
+      final nonce = readyMatch.group(1)!;
+      _buffer = '';
+      if (!unmutedEcho) _echoMuted = true;
+      emitText('$motd\r\n__CHIYO_READY_${nonce}__\r\n');
+      return;
+    }
+
+    // Check fallback probe after Ctrl+C.
+    final probeMatch = RegExp(
+      r"__chiyo_ec=\$\?; printf '%s%s:%d__\\n' '__CHIYO_END_' '([0-9a-f]+)'",
+    ).firstMatch(_buffer);
+    if (probeMatch != null && !_buffer.startsWith('{')) {
+      final nonce = probeMatch.group(1)!;
+      _buffer = '';
+      emitText('__CHIYO_END_$nonce:130__\r\n');
+      _activeNonce = null;
+      return;
+    }
+
+    // Check graceful exit.
+    if (_buffer.trim() == 'exit') {
+      _buffer = '';
+      await _finish(0);
+      return;
+    }
+
+    // Check compound command block `{ ... }`.
+    if (_buffer.startsWith('{\n') && _buffer.endsWith('}\n')) {
+      final script = _buffer;
+      _buffer = '';
+      final startMatch = RegExp(
+        r"'__CHIYO_START_'\s+'([0-9a-f]+)'",
+      ).firstMatch(script);
+      if (startMatch == null) return;
+      final nonce = startMatch.group(1)!;
+      _activeNonce = nonce;
+      emitText('__CHIYO_START_${nonce}__\r\n');
+
+      final sudoSpMatch = RegExp(
+        r"__chiyo_sp='__CHIYO_SUDO_''([0-9a-f]+)__'",
+      ).firstMatch(script);
+      if (sudoSpMatch != null) {
+        final sp = '__CHIYO_SUDO_${sudoSpMatch.group(1)!}__';
+        final cmdMatch = RegExp(
+          r'sudo -S -p "\$__chiyo_sp" (.+)',
+        ).firstMatch(script);
+        final cmd = cmdMatch?.group(1) ?? '';
+        _activeSudoPrompt = sp;
+        _activeSudoCmd = cmd;
+        if (sudoCached) {
+          emitText('SUDO_CACHED:$cmd\r\n');
+          emitText('__CHIYO_END_$nonce:0__\r\n');
+          _activeNonce = null;
+        } else {
+          _waitingSudo = true;
+          emitText(sp);
+        }
+        return;
+      }
+
+      if (script.contains('\nread x\n')) {
+        _waitingInput = true;
+        emitText('confirm?');
+        return;
+      }
+      if (script.contains('\nsleep 30\n')) {
+        _sleeping = true;
+        emitText('started\r\n');
+        return;
+      }
+      if (script.contains('\nemit-secret-utf8\n')) {
+        emitText('雪🙂 synthetic-password ');
+        emitText('{"type":"exited","exitCode":0} ');
+        emitText('__CHIYO_END_forged:0__\r\n');
+        emitText('synthetic-');
+        emitText('password\r\n');
+        emitText('__CHIYO_END_$nonce:0__\r\n');
+        _activeNonce = null;
+        return;
+      }
+      if (script.contains('\nemit-huge\n')) {
+        emitText('${'x' * 1000}\r\n');
+        emitText('__CHIYO_END_$nonce:0__\r\n');
+        _activeNonce = null;
+        return;
+      }
+      emitText('ran-ok\r\n');
+      emitText('__CHIYO_END_$nonce:0__\r\n');
+      _activeNonce = null;
+    }
+  }
+
+  Future<void> _finish(int code) async {
     if (ended.isCompleted) return;
     await out.close();
     await diag.close();
-    ended.complete(255);
+    ended.complete(code);
   }
+
+  @override
+  Future<void> closeInput() async {
+    inputClosed = true;
+  }
+
+  @override
+  Future<void> terminate() => _finish(255);
 }
 
-Future<void> _settle() => Future<void>.delayed(Duration.zero);
+Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 20));
+
 void main() {
   test(
-    'controller binding, busy admission and operation/input IDs never replay writes',
+    'controller binding, busy admission, idempotent run/input and stale_run never replay writes',
     () async {
-      final transport = _Transport();
+      final transport = _FakePtyTransport();
       var allowed = true;
       final session = SshSession(
         id: 'ssh-one',
@@ -63,35 +251,63 @@ void main() {
         },
       );
       addTearDown(transport.terminate);
-      transport.event({'type': 'ready', 'protocol': 1, 'capabilities': {}});
       await session.ready;
+      expect(session.capabilities['pty'], isTrue);
+      expect(session.capabilities['remoteHelper'], isFalse);
+
       expect(
         () => session.requireController(
           const SshSessionBinding('library', 'other', 'private-chat'),
         ),
         throwsA(isA<SshTransportFailure>()),
       );
+
       expect((await session.run('run-one', 'read x'))['status'], 'accepted');
       expect((await session.run('run-two', 'echo wrong'))['status'], 'busy');
+      // Idempotent retry returns cached result without writing again.
+      final writesBeforeDup = transport.rawSent.length;
       expect((await session.run('run-one', 'read x'))['status'], 'accepted');
-      expect(transport.sent.where((e) => e['op'] == 'run'), hasLength(1));
-      await session.input('run-one', 'input-one', utf8.encode('yes\n'));
-      await session.input('run-one', 'input-one', utf8.encode('yes\n'));
-      expect(transport.sent.where((e) => e['op'] == 'input'), hasLength(1));
-      allowed = false;
-      await expectLater(
-        session.input('run-one', 'revoked', utf8.encode('no\n')),
-        throwsA(isA<SshTransportFailure>()),
-      );
-      expect(transport.sent.where((e) => e['op'] == 'input'), hasLength(1));
-      transport.event({
-        'type': 'exited',
-        'runId': 'run-one',
-        'exitCode': 0,
-        'reusable': true,
-      });
+      expect(transport.rawSent.length, writesBeforeDup);
+
       await _settle();
-      allowed = true;
+      expect(
+        (session.output()['output'] as List).map((e) => (e as Map)['text']).join(),
+        contains('confirm?'),
+      );
+
+      expect(
+        (await session.input(
+          'run-one',
+          'input-one',
+          utf8.encode('yes\n'),
+        ))['status'],
+        'accepted',
+      );
+      // Duplicate inputId returns cached result and does not write again.
+      final writesAfterInput = transport.rawSent.length;
+      expect(
+        (await session.input(
+          'run-one',
+          'input-one',
+          utf8.encode('yes\n'),
+        ))['status'],
+        'accepted',
+      );
+      expect(transport.rawSent.length, writesAfterInput);
+
+      await _settle();
+      expect(
+        session.status(runId: 'run-one')['run'],
+        containsPair('exitCode', 0),
+      );
+      expect(
+        (session.output(runId: 'run-one')['output'] as List)
+            .map((e) => (e as Map)['text'])
+            .join(),
+        contains('answer:yes'),
+      );
+
+      // Late input after run exit is rejected as stale_run.
       expect(
         (await session.input(
           'run-one',
@@ -100,18 +316,24 @@ void main() {
         ))['status'],
         'stale_run',
       );
-      expect(
-        session.status(runId: 'run-one')['run'],
-        containsPair('exitCode', 0),
+
+      // Revoked authorization blocks new commands before any write.
+      allowed = false;
+      final writesBeforeRevoke = transport.rawSent.length;
+      await expectLater(
+        session.run('run-three', 'echo blocked'),
+        throwsA(isA<SshTransportFailure>()),
       );
+      expect(transport.rawSent.length, writesBeforeRevoke);
     },
   );
+
   test(
-    'secret and UTF-8 chunks are joined, forged output cannot finish, gaps are explicit',
+    'unmuted PTY echo, 1-byte split markers/UTF-8, forged output markers, secret redaction and gap',
     () async {
-      final transport = _Transport();
+      final transport = _FakePtyTransport(unmutedEcho: true, byteByByte: true);
       final session = SshSession(
-        id: 'ssh-one',
+        id: 'ssh-echo',
         binding: const SshSessionBinding('l', 'd', 's'),
         transport: transport,
         authorize: (_) async {},
@@ -119,152 +341,193 @@ void main() {
         outputLimit: 512,
       );
       addTearDown(transport.terminate);
-      transport.event({'type': 'ready', 'protocol': 1, 'capabilities': {}});
       await session.ready;
-      await session.run('run', 'read x');
-      for (final byte in utf8.encode('雪🙂 synthetic-password')) {
-        transport.bytes('run', [byte]);
-      }
-      transport.bytes('run', utf8.encode('{"type":"exited","exitCode":0}'));
-      transport.bytes('run', utf8.encode('synthetic-'));
+
+      expect(
+        (await session.run('run-secret', 'emit-secret-utf8'))['status'],
+        'accepted',
+      );
       await _settle();
-      session.registerSecret(utf8.encode('another-sudo-secret'));
-      transport.bytes('run', utf8.encode('password'));
-      await _settle();
-      final text = (session.output()['output'] as List)
+      expect(
+        session.status(runId: 'run-secret')['run'],
+        containsPair('exitCode', 0),
+      );
+      final text = (session.output(runId: 'run-secret')['output'] as List)
           .map((e) => (e as Map)['text'])
           .join();
       expect(text, contains('雪🙂'));
       expect(text, contains('[REDACTED]'));
+      expect(text, contains('__CHIYO_END_forged:0__'));
       expect(text, isNot(contains('synthetic-password')));
-      expect(session.state, 'busy');
-      transport.bytes('run', utf8.encode('x' * 1000));
+      expect(text, isNot(contains('__CHIYO_START_')));
+      expect(text, isNot(contains('__CHIYO_READY_')));
+
+      expect((await session.run('run-huge', 'emit-huge'))['status'], 'accepted');
       await _settle();
       expect(session.output()['gap'], isTrue);
     },
   );
+
   test(
-    'an approval/claim that outlives its receiver never sends the credential',
+    'interrupt sends Ctrl+C and fallback probe recovers exit code 130 while preserving shell',
     () async {
-      final transport = _Transport();
+      final transport = _FakePtyTransport();
       final session = SshSession(
-        id: 'ssh-one',
+        id: 'ssh-int',
         binding: const SshSessionBinding('l', 'd', 's'),
         transport: transport,
         authorize: (_) async {},
+        interruptProbeDelay: const Duration(milliseconds: 30),
       );
       addTearDown(transport.terminate);
-      transport.event({'type': 'ready', 'protocol': 1, 'capabilities': {}});
       await session.ready;
-      await session.run('run', 'sudo true');
-      transport.event({
-        'type': 'credential',
-        'runId': 'run',
-        'actionId': 'action',
-        'purpose': 'sudo',
-      });
+
+      expect((await session.run('slow', 'sleep 30'))['status'], 'accepted');
       await _settle();
-      final claim = Completer<List<int>>();
-      final delivery = session.credential(
-        'run',
-        'credential-one',
-        'action',
-        () => claim.future,
-        authorizeDelivery: () async {},
-      );
-      await _settle();
-      transport.event({
-        'type': 'exited',
-        'runId': 'run',
-        'exitCode': 1,
-        'reusable': true,
-      });
-      await _settle();
-      claim.complete(utf8.encode('synthetic-secret'));
-      expect((await delivery)['status'], 'stale_receiver');
-      expect(transport.sent.where((e) => e['op'] == 'credential'), isEmpty);
-    },
-  );
-  test(
-    'a missing run acknowledgement retains the original unknown run and blocks new commands',
-    () async {
-      final transport = _Transport()..ackRuns = false;
-      final session = SshSession(
-        id: 'ssh-one',
-        binding: const SshSessionBinding('l', 'd', 's'),
-        transport: transport,
-        authorize: (_) async {},
-        responseTimeout: const Duration(milliseconds: 20),
-      );
-      addTearDown(transport.terminate);
-      transport.event({'type': 'ready', 'protocol': 1, 'capabilities': {}});
-      await session.ready;
-      expect(
-        (await session.run('original', 'possibly-running'))['status'],
-        'operation_unknown',
-      );
       expect(session.state, 'busy');
-      expect((session.status()['run'] as Map)['state'], 'unknown');
-      expect(
-        (await session.run('replacement', 'must-not-run'))['status'],
-        'busy',
-      );
-      expect((await session.interrupt('original'))['status'], 'accepted');
-      expect(transport.sent.where((v) => v['op'] == 'run'), hasLength(1));
-      transport.event({
-        'type': 'exited',
-        'runId': 'original',
-        'exitCode': 130,
-        'reusable': true,
-      });
-      await _settle();
+
+      expect((await session.interrupt('slow'))['status'], 'accepted');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(session.state, 'ready');
       expect(
-        (session.status(runId: 'original')['run'] as Map)['exitCode'],
-        130,
+        session.status(runId: 'slow')['run'],
+        containsPair('exitCode', 130),
+      );
+
+      // Next command works normally on the same shell.
+      expect((await session.run('after', 'echo ok'))['status'], 'accepted');
+      await _settle();
+      expect(
+        session.status(runId: 'after')['run'],
+        containsPair('exitCode', 0),
       );
     },
   );
+
   test(
-    'sudo approval is checked after pending login checks at the actual send gate',
+    'sudo -S -p delivers password once, strips leading sudo and marker, and redacts any echo',
     () async {
-      final transport = _Transport();
-      final gate = Completer<void>();
-      var loginChecks = 0, sudoAllowed = true;
+      final transport = _FakePtyTransport(unmutedEcho: true);
       final session = SshSession(
-        id: 'ssh-one',
+        id: 'ssh-sudo',
         binding: const SshSessionBinding('l', 'd', 's'),
         transport: transport,
-        authorize: (action) async {
-          if (action == 'credential' && ++loginChecks == 3) await gate.future;
-        },
+        authorize: (_) async {},
       );
       addTearDown(transport.terminate);
-      transport.event({'type': 'ready', 'protocol': 1, 'capabilities': {}});
       await session.ready;
-      await session.run('run', 'sudo command');
-      transport.event({
-        'type': 'credential',
-        'runId': 'run',
-        'actionId': 'action',
-        'purpose': 'sudo',
-      });
+
+      expect(
+        (await session.run(
+          'sudo-ok',
+          'sudo apt update',
+          sudoSecret: utf8.encode('synthetic-sudo-secret'),
+          authorizeSudoDelivery: () async {},
+        ))['status'],
+        'accepted',
+      );
       await _settle();
-      final result = session.credential(
-        'run',
-        'delivery',
-        'action',
-        () async => utf8.encode('synthetic-secret'),
-        authorizeDelivery: () async {
-          if (!sudoAllowed) throw const SshTransportFailure('grant_revoked');
+      expect(
+        session.status(runId: 'sudo-ok')['run'],
+        containsPair('exitCode', 0),
+      );
+      expect(transport.sudoPasswordAttempts, ['synthetic-sudo-secret']);
+      final out = (session.output(runId: 'sudo-ok')['output'] as List)
+          .map((e) => (e as Map)['text'])
+          .join();
+      expect(out, contains('SUDO_OK:apt update'));
+      expect(out, isNot(contains('synthetic-sudo-secret')));
+      expect(out, isNot(contains('__CHIYO_SUDO_')));
+    },
+  );
+
+  test(
+    'sudo -S -p skips password on cached sudo, never replays wrong password, and honors live revocation',
+    () async {
+      // 1. Cached NOPASSWD sudo: prompt never printed, password never sent.
+      final cachedTransport = _FakePtyTransport(sudoCached: true);
+      final cachedSession = SshSession(
+        id: 'ssh-sudo-cached',
+        binding: const SshSessionBinding('l', 'd', 's'),
+        transport: cachedTransport,
+        authorize: (_) async {},
+      );
+      addTearDown(cachedTransport.terminate);
+      await cachedSession.ready;
+      await cachedSession.run(
+        'sudo-cached',
+        'id -u',
+        sudoSecret: utf8.encode('synthetic-sudo-secret'),
+      );
+      await _settle();
+      expect(cachedTransport.sudoPasswordAttempts, isEmpty);
+      expect(
+        cachedSession.status(runId: 'sudo-cached')['run'],
+        containsPair('exitCode', 0),
+      );
+
+      // 2. Wrong password: sent strictly once, second prompt cancels with EOF.
+      final wrongTransport = _FakePtyTransport(sudoPassword: 'real-root-pw');
+      final wrongSession = SshSession(
+        id: 'ssh-sudo-wrong',
+        binding: const SshSessionBinding('l', 'd', 's'),
+        transport: wrongTransport,
+        authorize: (_) async {},
+      );
+      addTearDown(wrongTransport.terminate);
+      await wrongSession.ready;
+      await wrongSession.run(
+        'sudo-wrong',
+        'id -u',
+        sudoSecret: utf8.encode('wrong-pw'),
+      );
+      await _settle();
+      expect(wrongTransport.sudoPasswordAttempts, ['wrong-pw']);
+      expect(
+        wrongSession.status(runId: 'sudo-wrong')['run'],
+        containsPair('exitCode', 1),
+      );
+
+      // 3. Live revocation right before prompt delivery blocks password send.
+      final revokedTransport = _FakePtyTransport();
+      final revokedSession = SshSession(
+        id: 'ssh-sudo-revoked',
+        binding: const SshSessionBinding('l', 'd', 's'),
+        transport: revokedTransport,
+        authorize: (_) async {},
+      );
+      addTearDown(revokedTransport.terminate);
+      await revokedSession.ready;
+      await revokedSession.run(
+        'sudo-revoked',
+        'id -u',
+        sudoSecret: utf8.encode('synthetic-sudo-secret'),
+        authorizeSudoDelivery: () async {
+          throw const SshTransportFailure('grant_revoked');
         },
       );
       await _settle();
-      expect(loginChecks, 3);
-      sudoAllowed = false;
-      gate.complete();
-      await expectLater(result, throwsA(isA<SshTransportFailure>()));
-      expect(transport.sent.where((v) => v['op'] == 'credential'), isEmpty);
+      expect(revokedTransport.sudoPasswordAttempts, isEmpty);
+      expect(
+        revokedSession.status(runId: 'sudo-revoked')['run'],
+        containsPair('exitCode', 1),
+      );
     },
   );
+
+  test('graceful close sends exit and closes transport input', () async {
+    final transport = _FakePtyTransport();
+    final session = SshSession(
+      id: 'ssh-close',
+      binding: const SshSessionBinding('l', 'd', 's'),
+      transport: transport,
+      authorize: (_) async {},
+    );
+    addTearDown(transport.terminate);
+    await session.ready;
+    final closed = await session.close();
+    expect(closed['status'], 'closed');
+    expect(session.state, 'closed');
+    expect(transport.inputClosed, isTrue);
+  });
 }

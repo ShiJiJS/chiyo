@@ -260,7 +260,7 @@ class ChiyoCommandLine {
     _page(operations);
     _command('operations show', '查询原操作的结果，不执行。', argument: 'ID');
     _command('operations retry', '恢复原操作；无法确认已发送结果时不再次填写。', argument: 'ID');
-    _command('ssh', '后台持续 SSH；同一 Shell 保留 cd/export，支持普通输入和受管 sudo。');
+    _command('ssh', '后台持续 SSH；原生 PTY 同一 Shell 保留 cd/export，支持普通输入与 sudo -S -p 提权。');
     _command('ssh capabilities', '查看本机后台及远端所需能力，不发起认证。');
     final sshRequest = _command('ssh request', '申请 SSH 登录凭据；批准不代表已经连接。');
     _credential(sshRequest);
@@ -303,6 +303,10 @@ class ChiyoCommandLine {
       if (action == 'run') {
         _operation(parser);
         parser.addOption('command');
+        parser.addOption(
+          'sudo-request',
+          help: '已批准的 sudo 凭据申请编号；自动以 sudo -S -p 单次喂密。',
+        );
       }
       if (action == 'input') {
         _operation(parser);
@@ -313,10 +317,10 @@ class ChiyoCommandLine {
       if (action == 'output') parser.addOption('cursor', defaultsTo: '0');
       if (action == 'close') parser.addFlag('force', negatable: false);
     }
-    _command('ssh credential', '当前运行的受管 sudo 密码，和 SSH 登录分别批准。');
+    _command('ssh credential', '当前会话的受管 sudo 密码授权，和 SSH 登录分别批准。');
     final sudoRequest = _command(
       'ssh credential request',
-      '绑定当前运行与可信 sudo 接收动作申请密码；普通 Password 提示不接收凭据。',
+      '为当前 SSH 会话申请或复用 sudo 密码授权；批准后配合 ssh run --sudo-request 使用。',
     );
     _credential(sudoRequest);
     _presentation(sudoRequest);
@@ -326,17 +330,7 @@ class ChiyoCommandLine {
       allowed: ['limited', 'session'],
       defaultsTo: 'session',
     );
-    final sudoUse = _command(
-      'ssh credential use',
-      '向原 sudo ASKPASS 接收动作交付获批密码；结果不含秘密。',
-    );
-    _request(sudoUse);
-    _operation(sudoUse);
-    for (final parser in [sudoRequest, sudoUse]) {
-      for (final name in ['session', 'run', 'action']) {
-        parser.addOption(name);
-      }
-    }
+    sudoRequest.addOption('session', help: 'ssh open 返回的 sessionId。');
     final doctor = _command('doctor', '检查连接和当前电脑能力；不弹权限、不申请资料、不执行填写。');
     doctor.addOption(
       'via',

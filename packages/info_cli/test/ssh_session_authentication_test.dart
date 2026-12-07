@@ -411,6 +411,20 @@ void main() {
           suggestedBinding: '',
           discoverable: true,
         );
+        final rawSudoCred = await service.owner.createStringCredential(
+          name: 'KbdInteractive Sudo Password',
+          publicPurpose: 'E2E Sudo',
+          secret: 'synthetic-sudo-password',
+        );
+        final sudoCred = await service.owner.updateCredentialMetadata(
+          rawSudoCred.id,
+          rawSudoCred.revision,
+          name: rawSudoCred.name,
+          publicPurpose: rawSudoCred.publicPurpose,
+          privateNote: '',
+          suggestedBinding: '',
+          discoverable: true,
+        );
 
         Future<({int exitCode, Map<String, dynamic> output})> runCli(
           List<String> args, {
@@ -430,6 +444,8 @@ void main() {
           );
           final combined = '${res.stdout}${res.stderr}';
           expect(combined, isNot(contains('synthetic-login-password')));
+          expect(combined, isNot(contains('synthetic-sudo-password')));
+          expect(combined, isNot(contains('__CHIYO_SUDO_')));
           return (
             exitCode: res.exitCode,
             output:
@@ -492,49 +508,224 @@ void main() {
         ]);
 
         if (mode == 'session-password') {
+          final capsRes = await runCli(['ssh', 'capabilities']);
+          expect(capsRes.exitCode, 0, reason: jsonEncode(capsRes.output));
+          final reqs =
+              (capsRes.output['data'] as Map)['remoteRequirements'] as List;
+          expect(reqs, containsAll(['posix-shell', 'pty']));
+          expect(reqs, isNot(contains('python3')));
+          expect(reqs, isNot(contains('bash')));
+
           expect(openRes.exitCode, 0, reason: jsonEncode(openRes.output));
           final data = openRes.output['data'] as Map<String, dynamic>;
           expect(data['status'], 'ready');
-          expect(
-            (data['capabilities'] as Map)['keyboardInteractive'],
-            isTrue,
-          );
+          final capabilities = data['capabilities'] as Map;
+          expect(capabilities['pty'], isTrue);
+          expect(capabilities['remoteHelper'], isFalse);
+          expect(capabilities['sudoPrompt'], isTrue);
           final sessionId = data['sessionId'] as String;
 
-          final runRes = await runCli([
+          Future<Map<String, dynamic>> waitRunExited(String runId) async {
+            final deadline = DateTime.now().add(const Duration(seconds: 10));
+            while (DateTime.now().isBefore(deadline)) {
+              final st = await runCli([
+                'ssh',
+                'status',
+                '--session',
+                sessionId,
+                '--run',
+                runId,
+              ]);
+              expect(st.exitCode, 0, reason: jsonEncode(st.output));
+              final run = (st.output['data'] as Map)['run'] as Map?;
+              if (run?['state'] == 'exited') {
+                return Map<String, dynamic>.from(run!);
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+            }
+            fail('Run $runId did not exit in time');
+          }
+
+          Future<String> readRunOutput(String runId) async {
+            final outRes = await runCli([
+              'ssh',
+              'output',
+              '--session',
+              sessionId,
+              '--run',
+              runId,
+            ]);
+            expect(outRes.exitCode, 0, reason: jsonEncode(outRes.output));
+            return ((outRes.output['data'] as Map)['output'] as List)
+                .map((e) => (e as Map)['text'] as String)
+                .join();
+          }
+
+          // 1. Stateful cd & export across runs in the same native PTY shell.
+          final r1 = await runCli([
             'ssh',
             'run',
             '--session',
             sessionId,
             '--operation',
-            'run-$mode',
+            'run-state-1',
             '--command',
-            'uname -a',
+            'cd /var/log && export APP_ENV=prod',
           ]);
-          expect(runRes.exitCode, 0, reason: jsonEncode(runRes.output));
+          expect(r1.exitCode, 0, reason: jsonEncode(r1.output));
+          expect((await waitRunExited('run-state-1'))['exitCode'], 0);
 
-          final outRes = await runCli([
+          final r2 = await runCli([
             'ssh',
-            'output',
+            'run',
+            '--session',
+            sessionId,
+            '--operation',
+            'run-state-2',
+            '--command',
+            'pwd && echo \$APP_ENV && uname -a',
+          ]);
+          expect(r2.exitCode, 0, reason: jsonEncode(r2.output));
+          expect((await waitRunExited('run-state-2'))['exitCode'], 0);
+          final out2 = await readRunOutput('run-state-2');
+          expect(out2, contains('/var/log'));
+          expect(out2, contains('prod'));
+          expect(out2, contains('KBD_INTERACTIVE_SESSION_OK'));
+
+          // 2. Interactive y/n prompt via ssh input.
+          final rAsk = await runCli([
+            'ssh',
+            'run',
+            '--session',
+            sessionId,
+            '--operation',
+            'run-ask',
+            '--command',
+            'ask-interactive',
+          ]);
+          expect(rAsk.exitCode, 0, reason: jsonEncode(rAsk.output));
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          expect(await readRunOutput('run-ask'), contains('proceed?'));
+
+          final inRes = await runCli([
+            'ssh',
+            'input',
             '--session',
             sessionId,
             '--run',
-            'run-$mode',
+            'run-ask',
+            '--operation',
+            'in-ask-1',
+            '--text',
+            'yes',
+            '--enter',
           ]);
-          expect(outRes.exitCode, 0, reason: jsonEncode(outRes.output));
-          expect(
-            '${(outRes.output['data'] as Map)['output']}',
-            contains('KBD_INTERACTIVE_SESSION_OK'),
+          expect(inRes.exitCode, 0, reason: jsonEncode(inRes.output));
+          expect((await waitRunExited('run-ask'))['exitCode'], 0);
+          expect(await readRunOutput('run-ask'), contains('answered:yes'));
+
+          // 3. Interrupt (Ctrl+C) recovers exit code 130 and preserves shell.
+          final rSleep = await runCli([
+            'ssh',
+            'run',
+            '--session',
+            sessionId,
+            '--operation',
+            'run-sleep',
+            '--command',
+            'sleep 30',
+          ]);
+          expect(rSleep.exitCode, 0, reason: jsonEncode(rSleep.output));
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          expect(await readRunOutput('run-sleep'), contains('sleeping'));
+
+          final intRes = await runCli([
+            'ssh',
+            'interrupt',
+            '--session',
+            sessionId,
+            '--run',
+            'run-sleep',
+          ]);
+          expect(intRes.exitCode, 0, reason: jsonEncode(intRes.output));
+          expect((await waitRunExited('run-sleep'))['exitCode'], 130);
+
+          // 4. Session-level sudo credential request + sudo -S -p execution.
+          final sudoReqRes = await runCli([
+            'ssh',
+            'credential',
+            'request',
+            '--session',
+            sessionId,
+            '--credential',
+            sudoCred.id,
+            '--purpose',
+            'Approve sudo for native PTY E2E',
+            '--operation',
+            'sudo-req-1',
+          ]);
+          expect(sudoReqRes.exitCode, 0, reason: jsonEncode(sudoReqRes.output));
+          final sudoRequestId =
+              (sudoReqRes.output['data'] as Map)['requestId'] as String;
+          final sudoBatch = service.owner.credentialBatches.singleWhere(
+            (r) => r.id == sudoRequestId,
+          );
+          await service.owner.decideCredentialBatch(
+            sudoRequestId,
+            operationId: 'approve-sudo-1',
+            revision: sudoBatch.revision,
+            approvedItems: sudoBatch.items.map((i) => i.id),
+            lifetime: null,
           );
 
+          final sudoRun1 = await runCli([
+            'ssh',
+            'run',
+            '--session',
+            sessionId,
+            '--sudo-request',
+            sudoRequestId,
+            '--operation',
+            'run-sudo-1',
+            '--command',
+            'sudo apt update',
+          ]);
+          expect(sudoRun1.exitCode, 0, reason: jsonEncode(sudoRun1.output));
+          expect((await waitRunExited('run-sudo-1'))['exitCode'], 0);
+          expect(
+            await readRunOutput('run-sudo-1'),
+            contains('uid=0(root) cmd=apt update'),
+          );
+
+          // 5. Reuse session sudo grant when remote sudo is cached (no prompt).
+          final sudoRun2 = await runCli([
+            'ssh',
+            'run',
+            '--session',
+            sessionId,
+            '--sudo-request',
+            sudoRequestId,
+            '--operation',
+            'run-sudo-2',
+            '--command',
+            'nopasswd-id',
+          ]);
+          expect(sudoRun2.exitCode, 0, reason: jsonEncode(sudoRun2.output));
+          expect((await waitRunExited('run-sudo-2'))['exitCode'], 0);
+          expect(
+            await readRunOutput('run-sudo-2'),
+            contains('uid=0(root) cached=true'),
+          );
+
+          // 6. Graceful close via exit.
           final closeRes = await runCli([
             'ssh',
             'close',
             '--session',
             sessionId,
-            '--force',
           ]);
           expect(closeRes.exitCode, 0, reason: jsonEncode(closeRes.output));
+          expect((closeRes.output['data'] as Map)['status'], 'closed');
         } else if (mode == 'mfa-second-round') {
           expect(openRes.exitCode, 7, reason: jsonEncode(openRes.output));
           final error = openRes.output['error'] as Map<String, dynamic>;
