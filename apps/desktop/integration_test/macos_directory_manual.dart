@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:info_cli/agent_client.dart';
-import 'package:info_cli/macos_bundled_tools.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_storage/info_storage.dart';
 import 'package:info_desktop/desktop_bootstrap.dart';
@@ -238,13 +237,9 @@ Future<void> main() async {
         name: credential.name,
         publicPurpose: credential.publicPurpose,
         privateNote: '',
-        suggestedBinding: 'aws_shared_credentials',
+        suggestedBinding: 'CREDENTIALS_FILE',
         discoverable: true,
       );
-      final aws = (await MacBundledTools().read()).singleWhere(
-        (t) => t.receiver == 'aws_shared_credentials',
-      );
-      check(aws.available && aws.executable != null, 'Missing bundled AWS');
       final read = paths[changed ? 1 : 0], write = paths[changed ? 0 : 1];
       final client = AgentClient(
         bootstrap.boundPort!,
@@ -256,25 +251,17 @@ Future<void> main() async {
           'chatLabel': 'Synthetic directory scope QA',
         });
         Map<String, Object?> plan(String target) => {
-          'receiver': 'aws_shared_credentials',
-          'executable': aws.executable,
+          'receiver': 'program_file',
+          'executable': '/usr/bin/curl',
           'argv': [
-            's3api',
-            'get-object',
-            '--bucket',
-            'fixture-bucket',
-            '--key',
-            'file://$read/对象 名称.txt',
-            '--region',
-            'us-east-1',
-            '--endpoint-url',
-            'http://127.0.0.1:${env['MAC_DIRECTORY_PORT']}',
-            '--no-cli-pager',
+            '-fsS',
+            '-o',
             target,
+            'http://127.0.0.1:${env['MAC_DIRECTORY_PORT']}/fixture-bucket/file://$read/对象 名称.txt',
           ],
           'cwd': write,
           'env': {
-            'AWS_SHARED_CREDENTIALS_FILE': {'file': 'fixture'},
+            'CREDENTIALS_FILE': {'file': 'fixture'},
           },
         };
         final firstPlan = plan('$write/$mode-aws.bin');

@@ -148,10 +148,6 @@ final class AgentGateway {
               'credential-use-reuse.v1',
             ))
               'credential-use-reuse.v1',
-            if ((result['capabilities'] as List).contains(
-              'credential-ssh-session-validity.v1',
-            ))
-              'credential-ssh-session-validity.v1',
           ],
           'information-import-operations.v1',
           'import-proposal-title.v1',

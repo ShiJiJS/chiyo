@@ -50,12 +50,19 @@ void main() {
         request.id,
         approveCredential: true,
       );
-      final material = await service.agent.consumeCredentialUse(
+      final op = CredentialOperationInput.fromJson({
+        'protocolVersion': 2,
+        'command': 'run-use',
+        'requestId': request.id,
+        'operationId': 'sup-op-1',
+        'launch': request.toRequestInputJson()['launch'],
+      });
+      final material = (await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
+        op,
         supervisorPid: supervisor.pid,
         supervisorCreatedAt: identity.value,
-      );
+      )).material!;
       final record = service.owner.credentialExecutions.single;
       expect(CredentialProcessJob.validName(record.jobName!), isTrue);
       expect(jsonEncode(record.toJson()), isNot(contains('supervisor')));
@@ -72,16 +79,12 @@ void main() {
       expect(recovered.exitCode, isNull);
       expect(recovered.cleanupState, 'complete');
       expect(await Directory(material.materialLease!.path).exists(), isFalse);
-      await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
-        throwsA(
-          isA<CredentialUseFailure>().having(
-            (e) => e.code,
-            'code',
-            'attempt_consumed',
-          ),
-        ),
+      final repeated = await service.agent.beginCredentialUseOperation(
+        session,
+        op,
       );
+      expect(repeated.newlyClaimed, isFalse);
+      expect(repeated.material, isNull);
     },
     skip: !Platform.isWindows && !Platform.isMacOS,
   );

@@ -24,7 +24,7 @@ class RuntimeHarness {
     bool inspectTool = false,
     InformationRepository? repository,
     DateTime Function()? clock,
-    bool enableReusableCredentialUse = false,
+    bool enableReusableCredentialUse = true,
   }) async {
     final exe = File(executablePath ?? Platform.resolvedExecutable);
     final stat = await exe.stat();
@@ -75,18 +75,56 @@ class RuntimeHarness {
     return RuntimeHarness._(service, server, client, c, exe.path);
   }
 
+  String get defaultReceiver =>
+      credential.form == CredentialForm.file ? 'program_file' : 'program_env';
+
+  Map<String, Object?> launchPlan({
+    String? cwd,
+    List<Object?>? argv,
+    String? receiver,
+  }) {
+    final selectedReceiver = receiver ?? defaultReceiver;
+    return {
+      'receiver': selectedReceiver,
+      'executable': executablePath,
+      'argv':
+          argv ??
+          (selectedReceiver == 'program_file'
+              ? const [
+                  {'file': 'token'},
+                ]
+              : const ['api', 'user']),
+      'cwd': cwd ?? Directory.current.path,
+      'env': {
+        if (selectedReceiver == 'program_file')
+          'AWS_SHARED_CREDENTIALS_FILE': {'file': 'token'}
+        else if (selectedReceiver == 'program_env')
+          'GH_TOKEN': {'secret': 'token'},
+      },
+    };
+  }
+
+  Map<String, Object?> runInput(
+    String requestId, {
+    String operationId = 'op-1',
+    String? cwd,
+    List<Object?>? argv,
+    String? receiver,
+  }) => {
+    'protocolVersion': 2,
+    'command': 'run-use',
+    'requestId': requestId,
+    'operationId': operationId,
+    'launch': launchPlan(cwd: cwd, argv: argv, receiver: receiver),
+  };
+
   Future<String> approve({
     String? cwd,
-    List<Object?> argv = const ['api', 'user'],
+    List<Object?>? argv,
     String? receiver,
-    int protocolVersion = 1,
+    int protocolVersion = 2,
     Duration? lifetime = const Duration(minutes: 15),
   }) async {
-    final selectedReceiver =
-        receiver ??
-        (credential.form == CredentialForm.file
-            ? 'aws_shared_credentials'
-            : 'gh_token');
     final r = await client.execute({
       'command': 'request-use',
       'protocolVersion': protocolVersion,
@@ -94,18 +132,7 @@ class RuntimeHarness {
       'credentials': [
         {'alias': 'token', 'credentialId': credential.id, 'version': 1},
       ],
-      'launch': {
-        'receiver': selectedReceiver,
-        'executable': executablePath,
-        'argv': argv,
-        'cwd': cwd ?? Directory.current.path,
-        'env': {
-          if (selectedReceiver == 'aws_shared_credentials')
-            'AWS_SHARED_CREDENTIALS_FILE': {'file': 'token'}
-          else if (selectedReceiver == 'gh_token')
-            'GH_TOKEN': {'secret': 'token'},
-        },
-      },
+      'launch': launchPlan(cwd: cwd, argv: argv, receiver: receiver),
     });
     if (r['status'] != 'pending') {
       throw StateError('Controlled plan was rejected');

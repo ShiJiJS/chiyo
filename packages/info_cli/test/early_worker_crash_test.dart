@@ -66,11 +66,14 @@ Future<void> main()async{
         cwd: root.path,
         argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
       );
-      final run = await client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final run = await client.execute(
+        h.runInput(
+          request,
+          operationId: 'early-crash',
+          cwd: root.path,
+          argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+        ),
+      );
       expect(run['status'], 'accepted');
       final end = DateTime.now().add(const Duration(seconds: 10));
       while (!await ready.exists() ||

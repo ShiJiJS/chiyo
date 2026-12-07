@@ -59,23 +59,24 @@ Future<void> main() async {
         }))['status'],
         'ok',
       );
+      final launch = {
+        'receiver': 'program_env',
+        'executable': Platform.resolvedExecutable,
+        'argv': ['api', 'user'],
+        'cwd': folder.path,
+        'env': {
+          'GH_TOKEN': {'secret': 'token'},
+        },
+      };
       Future<String> request() async {
         final result = await command({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Real CLI controlled launch',
           'credentials': [
             {'alias': 'token', 'credentialId': h.credential.id, 'version': 1},
           ],
-          'launch': {
-            'receiver': 'gh_token',
-            'executable': Platform.resolvedExecutable,
-            'argv': ['api', 'user'],
-            'cwd': folder.path,
-            'env': {
-              'GH_TOKEN': {'secret': 'token'},
-            },
-          },
+          'launch': launch,
         });
         expect(result['status'], 'pending', reason: jsonEncode(result));
         final id = result['requestId'] as String;
@@ -86,22 +87,25 @@ Future<void> main() async {
       final used = await request();
       final unused = await request();
       final modified = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': used,
-        'launch': {},
+        'operationId': 'tree-op',
+        'launch': {
+          ...launch,
+          'env': {
+            'OTHER_TOKEN': {'secret': 'token'},
+          },
+        },
       });
-      expect(modified['errorCode'], 'unknown_field');
-      expect(
-        h.service.owner.credentialUseRequests
-            .singleWhere((r) => r.id == used)
-            .attemptConsumed,
-        isFalse,
-      );
+      expect(modified['errorCode'], 'scope_not_approved');
+      expect(h.service.owner.credentialExecutions, isEmpty);
       final accepted = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': used,
+        'operationId': 'tree-op',
+        'launch': launch,
       });
       expect(accepted['status'], 'accepted');
       final deadline = DateTime.now().add(const Duration(seconds: 10));
@@ -112,11 +116,13 @@ Future<void> main() async {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       final replay = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': used,
+        'operationId': 'tree-op',
+        'launch': launch,
       });
-      expect(replay['errorCode'], 'attempt_consumed');
+      expect(replay['duplicate'], isTrue);
       expect(replay['executionId'], accepted['executionId']);
       final output = await command({
         'command': 'execution-output',

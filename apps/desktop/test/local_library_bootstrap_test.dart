@@ -75,18 +75,33 @@ void main() {
       );
       await boot.start();
       expect(boot.state, DesktopStartupState.ready);
+      final childScript = File('${root.path}/child.dart');
+      await childScript.writeAsString('''
+import 'dart:convert';
+import 'dart:io';
+
+void main(List<String> args) {
+  stdout.writeln(
+    jsonEncode({
+      'tokenMatches': Platform.environment['GH_TOKEN'] == 'synthetic-token',
+      'argsMatch': args.join('|') == 'api|user|--method|GET',
+      'sessionAbsent': Platform.environment.keys.every(
+        (k) =>
+            !k.contains('INFO_') &&
+            !k.contains('CODEX') &&
+            !k.contains('GITHUB_TOKEN'),
+      ),
+    }),
+  );
+}
+''');
       final client = AgentClient(
         boot.boundPort!,
         connection: boot.localConnection,
         credentialProcessStarter: (exe, argv, cwd, environment) =>
             Process.start(
               exe,
-              [
-                File(
-                  '../../packages/info_cli/test/support/credential_child.dart',
-                ).absolute.path,
-                ...argv,
-              ],
+              [childScript.path, ...argv],
               workingDirectory: cwd,
               environment: environment,
               includeParentEnvironment: false,
@@ -109,80 +124,75 @@ void main() {
           discoverable: true,
         );
         await client.execute({'command': 'session', 'chatLabel': '合成本地凭据使用'});
-        for (final protocolVersion in [1, 2]) {
-          final request = await client.execute({
-            'protocolVersion': protocolVersion,
-            'command': 'request-use',
-            'purpose': '验证本地凭据交付',
-            'credentials': [
-              {'alias': 'token', 'credentialId': credential.id, 'version': 1},
-            ],
-            'launch': {
-              'receiver': 'gh_token',
-              'executable': executable.path,
-              'argv': ['api', 'user', '--method', 'GET'],
-              'cwd': root.path,
-              'env': {
-                'GH_TOKEN': {'secret': 'token'},
-              },
+        final request = await client.execute({
+          'protocolVersion': 2,
+          'command': 'request-use',
+          'purpose': '验证本地凭据交付',
+          'credentials': [
+            {'alias': 'token', 'credentialId': credential.id, 'version': 1},
+          ],
+          'launch': {
+            'receiver': 'program_env',
+            'executable': executable.path,
+            'argv': ['api', 'user', '--method', 'GET'],
+            'cwd': root.path,
+            'env': {
+              'GH_TOKEN': {'secret': 'token'},
             },
-          });
-          expect(request['status'], 'pending');
-          await service.owner.decideCredentialUse(
-            request['requestId'] as String,
-            approveCredential: true,
-          );
-          final accepted = await client.execute({
-            'protocolVersion': protocolVersion,
-            'command': 'run-use',
-            'requestId': request['requestId'],
-            if (protocolVersion == 2) ...{
-              'operationId': 'local-credential-op-2',
-              'launch': {
-                'receiver': 'gh_token',
-                'executable': executable.path,
-                'argv': ['api', 'user', '--method', 'GET'],
-                'cwd': root.path,
-                'env': {
-                  'GH_TOKEN': {'secret': 'token'},
-                },
-              },
+          },
+        });
+        expect(request['status'], 'pending');
+        await service.owner.decideCredentialUse(
+          request['requestId'] as String,
+          approveCredential: true,
+        );
+        final accepted = await client.execute({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': request['requestId'],
+          'operationId': 'local-credential-op-2',
+          'launch': {
+            'receiver': 'program_env',
+            'executable': executable.path,
+            'argv': ['api', 'user', '--method', 'GET'],
+            'cwd': root.path,
+            'env': {
+              'GH_TOKEN': {'secret': 'token'},
             },
-          });
-          expect(accepted['status'], 'accepted', reason: jsonEncode(accepted));
-          await client.drainCredentialExecutions();
-          final status = await client.execute({
-            'command': 'execution-status',
-            'executionId': accepted['executionId'],
-          });
-          expect(status['executionState'], 'exited');
-          expect(status['exitCode'], 0);
-          final output = await client.execute({
-            'command': 'execution-output',
-            'executionId': accepted['executionId'],
-            'cursor': 0,
-            'limit': 16,
-          });
-          final text = utf8.decode([
-            for (final dynamic chunk in output['chunks'] as List)
-              ...base64Decode(chunk['dataBase64'] as String),
-          ]);
-          expect(jsonDecode(text), {
-            'tokenMatches': true,
-            'argsMatch': true,
-            'privateConfig': true,
-            'sessionAbsent': true,
-          });
-          expect(
-            jsonEncode([
-              accepted,
-              status,
-              output,
-              service.owner.credentialExecutions.last.toJson(),
-            ]),
-            isNot(contains('synthetic-token')),
-          );
-        }
+          },
+        });
+        expect(accepted['status'], 'accepted', reason: jsonEncode(accepted));
+        await client.drainCredentialExecutions();
+        final status = await client.execute({
+          'command': 'execution-status',
+          'executionId': accepted['executionId'],
+        });
+        expect(status['executionState'], 'exited');
+        expect(status['exitCode'], 0);
+        final output = await client.execute({
+          'command': 'execution-output',
+          'executionId': accepted['executionId'],
+          'cursor': 0,
+          'limit': 16,
+        });
+        final text = utf8.decode([
+          for (final dynamic chunk in output['chunks'] as List)
+            ...base64Decode(chunk['dataBase64'] as String),
+        ]);
+        expect(jsonDecode(text), {
+          'tokenMatches': true,
+          'argsMatch': true,
+          'sessionAbsent': true,
+        });
+        expect(
+          jsonEncode([
+            accepted,
+            status,
+            output,
+            service.owner.credentialExecutions.last.toJson(),
+          ]),
+          isNot(contains('synthetic-token')),
+        );
       } finally {
         await client.drainCredentialExecutions();
         client.close();

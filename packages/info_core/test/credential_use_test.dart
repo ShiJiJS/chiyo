@@ -32,11 +32,22 @@ class FailingRuntimeRepository extends MemoryInformationRepository {
   }
 }
 
+CredentialOperationInput tokenOperation(
+  CredentialUseRequest request, [
+  String operationId = 'op-1',
+]) => CredentialOperationInput.fromJson({
+  'protocolVersion': 2,
+  'command': 'run-use',
+  'requestId': request.id,
+  'operationId': operationId,
+  'launch': request.toRequestInputJson()['launch'],
+});
+
 Future<(InformationService, String, CredentialUseRequest)> tokenRequest({
   MemoryInformationRepository? repository,
   List<String> argv = const ['api', 'user', '--method', 'GET'],
   DateTime Function()? clock,
-  int protocolVersion = 1,
+  int protocolVersion = 2,
 }) async {
   final service = InformationService(
     repository: repository ?? MemoryInformationRepository(),
@@ -69,7 +80,7 @@ Future<(InformationService, String, CredentialUseRequest)> tokenRequest({
         {'alias': 'token', 'credentialId': c.id, 'version': 1},
       ],
       'launch': {
-        'receiver': 'gh_token',
+        'receiver': 'program_env',
         'executable': Platform.resolvedExecutable,
         'argv': argv,
         'cwd': Directory.current.path,
@@ -192,7 +203,10 @@ void main() {
             _ => 'session_mismatch',
           };
           await expectLater(
-            service.agent.consumeCredentialUse(caller, request.id),
+            service.agent.beginCredentialUseOperation(
+              caller,
+              tokenOperation(request),
+            ),
             throwsA(
               isA<CredentialUseFailure>()
                   .having((e) => e.code, 'code', expected)
@@ -245,6 +259,7 @@ void main() {
           () => service.agent.requestCredentialUse(
             session,
             CredentialUseInput.fromJson({
+              'protocolVersion': 2,
               'command': 'request-use',
               'purpose': 'Check strict field scope',
               'credentials': [
@@ -284,7 +299,10 @@ void main() {
         repo.fail = true;
       };
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request),
+        ),
         throwsA(
           isA<CredentialUseFailure>()
               .having((e) => e.code, 'code', 'audit_unavailable')
@@ -292,63 +310,11 @@ void main() {
               .having((e) => e.executionId, 'executionId', isNotNull),
         ),
       );
-      expect(
-        service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
-      );
       expect(service.owner.credentialExecutions, hasLength(1));
     },
   );
   test(
-    'gh API auth and host headers are rejected in split, attached and grouped flag forms',
-    () async {
-      final (service, session, request) = await tokenRequest();
-      addTearDown(service.close);
-      for (final flags in [
-        ['--header=Authorization: synthetic-other'],
-        ['-HAuthorization: synthetic-other'],
-        ['-H=Cookie: synthetic-other'],
-        ['-iHHost: other.invalid'],
-        ['-pHAuthorization: synthetic-other'],
-        ['-piH', 'Cookie: synthetic-other'],
-        ['-iH', 'Proxy-Authorization: synthetic-other'],
-        ['--header', 'Cookie: synthetic-other'],
-      ]) {
-        final input = CredentialUseInput.fromJson({
-          'command': 'request-use',
-          'purpose': 'Verify one authentication source',
-          'credentials': [
-            {
-              'alias': request.alias,
-              'credentialId': request.credentialId,
-              'version': request.version,
-            },
-          ],
-          'launch': {
-            'receiver': 'gh_token',
-            'executable': Platform.resolvedExecutable,
-            'argv': ['api', 'user', ...flags],
-            'cwd': Directory.current.path,
-            'env': {
-              'GH_TOKEN': {'secret': request.alias},
-            },
-          },
-        });
-        await expectLater(
-          service.agent.requestCredentialUse(session, input),
-          throwsA(
-            isA<CredentialUseFailure>().having(
-              (e) => e.code,
-              'code',
-              'invalid_plan',
-            ),
-          ),
-        );
-      }
-    },
-  );
-  test(
-    'approved gh write arguments beginning with an exclamation mark stay literal',
+    'approved program write arguments beginning with an exclamation mark stay literal',
     () async {
       final (service, _, request) = await tokenRequest(
         argv: [
@@ -376,10 +342,10 @@ void main() {
         request.id,
         approveCredential: true,
       );
-      final material = await service.agent.consumeCredentialUse(
+      final material = (await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
-      );
+        tokenOperation(request),
+      )).material!;
       final identity = CredentialProcessIdentity.capture(pid)!;
       addTearDown(identity.close);
       final report = CredentialExecutionReport(
@@ -457,10 +423,10 @@ void main() {
         request.id,
         approveCredential: true,
       );
-      final material = await service.agent.consumeCredentialUse(
+      final material = (await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
-      );
+        tokenOperation(request),
+      )).material!;
       await expectLater(
         service.agent.reportCredentialExecution(
           CredentialExecutionReport(
@@ -495,16 +461,15 @@ void main() {
       );
       repo.afterConsumeCommit = () => service.agent.endSession(session);
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request),
+        ),
         throwsA(
           isA<CredentialUseFailure>()
               .having((e) => e.code, 'code', 'grant_revoked')
               .having((e) => e.attemptConsumed, 'attemptConsumed', true),
         ),
-      );
-      expect(
-        service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
       );
       expect(service.owner.credentialExecutions.single.state, 'prepare_failed');
       expect(
@@ -547,13 +512,14 @@ void main() {
       final request = await service.agent.requestCredentialUse(
         session,
         CredentialUseInput.fromJson({
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Synthetic combined task',
           'credentials': [
             {'alias': 'token', 'credentialId': c.id, 'version': 1},
           ],
           'launch': {
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': Platform.resolvedExecutable,
             'argv': ['api', 'user'],
             'cwd': Directory.current.path,
@@ -590,7 +556,10 @@ void main() {
         throwsA(isA<CredentialUseFailure>()),
       );
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request),
+        ),
         throwsA(
           isA<CredentialUseFailure>().having(
             (e) => e.code,
@@ -608,10 +577,10 @@ void main() {
       final grant = service.agent.claim(session, request.id);
       expect(await service.agent.read(grant.token, field), 'example.invalid');
       expect(
-        (await service.agent.consumeCredentialUse(
+        (await service.agent.beginCredentialUseOperation(
           session,
-          request.id,
-        )).credentialMaterial.stringValue,
+          tokenOperation(request),
+        )).material!.credentialMaterial.stringValue,
         'synthetic-token',
       );
     },
@@ -628,7 +597,10 @@ void main() {
       );
       repo.fail = true;
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request),
+        ),
         throwsA(
           isA<CredentialUseFailure>().having(
             (e) => e.code,
@@ -638,28 +610,19 @@ void main() {
         ),
       );
       expect(service.owner.credentialExecutions, isEmpty);
-      expect(
-        service.owner.credentialUseRequests.single.attemptConsumed,
-        isFalse,
-      );
       repo.fail = false;
       final results = await Future.wait(
-        List.generate(2, (_) async {
-          try {
-            return await service.agent.consumeCredentialUse(
-              session,
-              request.id,
-            );
-          } on CredentialUseFailure catch (e) {
-            return e;
-          }
-        }),
+        List.generate(
+          2,
+          (_) => service.agent.beginCredentialUseOperation(
+            session,
+            tokenOperation(request),
+          ),
+        ),
       );
-      expect(results.whereType<CredentialExecutionMaterial>().length, 1);
-      expect(
-        results.whereType<CredentialUseFailure>().single.code,
-        'attempt_consumed',
-      );
+      expect(results.where((c) => c.newlyClaimed).length, 1);
+      expect(results.where((c) => c.material != null).length, 1);
+      expect(results.where((c) => !c.newlyClaimed).length, 1);
     },
   );
 
@@ -675,7 +638,10 @@ void main() {
       var c = service.owner.credential(request.credentialId);
       c = await service.owner.setCredentialEnabled(c.id, c.revision, false);
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request, 'op-disabled'),
+        ),
         throwsA(
           isA<CredentialUseFailure>().having(
             (e) => e.code,
@@ -686,7 +652,10 @@ void main() {
       );
       await service.owner.setCredentialEnabled(c.id, c.revision, true);
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request, 'op-reenabled'),
+        ),
         throwsA(
           isA<CredentialUseFailure>().having(
             (e) => e.code,
@@ -705,7 +674,7 @@ void main() {
     },
   );
   test(
-    'approved fixed Token plan is consumed once and keeps its field permission',
+    'approved program env plan issues material once per operation and keeps its field permission',
     () async {
       final service = InformationService(
         repository: MemoryInformationRepository([
@@ -735,13 +704,14 @@ void main() {
       final request = await service.agent.requestCredentialUse(
         session,
         CredentialUseInput.fromJson({
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Read synthetic issue',
           'credentials': [
             {'alias': 'token', 'credentialId': credential.id, 'version': 1},
           ],
           'launch': {
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': Platform.resolvedExecutable,
             'argv': ['api', 'repos/example/project/issues', '--method', 'GET'],
             'cwd': Directory.current.path,
@@ -759,10 +729,11 @@ void main() {
         approveCredential: true,
         fields: [const FieldRef('server', 'host')],
       );
-      final material = await service.agent.consumeCredentialUse(
+      final claim = await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
+        tokenOperation(request),
       );
+      final material = claim.material!;
       expect(material.credentialMaterial.stringValue, 'synthetic-token');
       expect(
         material.approvedPlan.executable.path,
@@ -781,22 +752,14 @@ void main() {
       expect(ordinary.history.requests, isEmpty);
       expect(ordinary.history.accesses, isEmpty);
 
-      await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
-        throwsA(
-          isA<CredentialUseFailure>().having(
-            (e) => e.code,
-            'code',
-            'attempt_consumed',
-          ),
-        ),
+      final duplicate = await service.agent.beginCredentialUseOperation(
+        session,
+        tokenOperation(request),
       );
+      expect(duplicate.newlyClaimed, isFalse);
+      expect(duplicate.material, isNull);
       expect(
         service.owner.credentialExecutions.single.id,
-        material.executionId,
-      );
-      expect(
-        service.agent.credentialUseStatus(session, request.id)['executionId'],
         material.executionId,
       );
     },

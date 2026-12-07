@@ -14,7 +14,7 @@ import 'package:info_desktop/workspace/owner_workspace_source.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
 import 'package:info_desktop/workspace/zhiyu_theme.dart';
 import '../../../packages/info_core/test/fixtures/ssh_session_fixture.dart'
-    show SshSessionFixture;
+    show knownHostBytes;
 
 class _Keys implements DatabaseKeyStore {
   List<int>? value;
@@ -85,17 +85,66 @@ void main() {
           clock: () => now,
         ),
       ))!;
-      final f = (await t.runAsync(
-        () => SshSessionFixture.create(clock: () => now, repository: repo),
-      ))!;
+      final service = (await t.runAsync(() async {
+        final s = core.InformationService(
+          repository: repo,
+          clock: () => now,
+        );
+        await s.owner.configureSshKnownHosts(
+          'Synthetic trust',
+          knownHostBytes(),
+        );
+        var c = await s.owner.createStringCredential(
+          name: 'Synthetic SSH',
+          publicPurpose: 'Tests only',
+          secret: 'SYNTHETIC-SECRET-NEVER-RENDERED',
+        );
+        c = await s.owner.updateCredentialMetadata(
+          c.id,
+          c.revision,
+          name: c.name,
+          publicPurpose: c.publicPurpose,
+          privateNote: '',
+          suggestedBinding: '',
+          discoverable: true,
+        );
+        final session = s.agent.openSession('Synthetic SSH chat');
+        await s.agent.requestCredentialBatch(
+          session,
+          'A' * 22,
+          core.CredentialBatchInput.fromJson({
+            'protocolVersion': 3,
+            'purpose': 'Synthetic multi-step task',
+            'items': [
+              {
+                'credentialId': c.id,
+                'destination': {
+                  'via': 'ssh',
+                  'target': core.SshSessionTarget(
+                    host: 'test.beichen.example',
+                    port: 2222,
+                    user: 'developer',
+                    authentication: 'password',
+                    credentialUse: 'login',
+                    validity: 'session',
+                  ).toJson(),
+                },
+              },
+            ],
+          }),
+          operationId: 'request',
+        );
+        return s;
+      }))!;
       final source = OwnerWorkspaceSource(
-        owner: f.service.owner,
+        owner: service.owner,
         refreshInterval: Duration.zero,
       );
       final model = ApprovalsController(source.approvals, const Stream.empty());
       try {
         await t.runAsync(model.load);
-        expect(model.detail!.credential!.supportsSessionValidity, isTrue);
+        expect(model.detail!.sshSession, isTrue);
+        expect(model.detail!.supportsSessionValidity, isTrue);
         await t.pumpWidget(
           MaterialApp(
             theme: zhiyuTheme(Brightness.dark),
@@ -126,9 +175,10 @@ void main() {
         await t.tap(approve);
         await settle(t);
         expect(model.writeFailure, isNull);
-        final saved = f.service.owner.credentialUseRequests.single;
-        expect(saved.credentialValidity, core.CredentialUseValidity.session);
-        expect(saved.credentialExpiresAt, isNull);
+        final saved = service.owner.credentialBatches.single;
+        expect(saved.items.single.decision, core.CredentialBatchItemDecision.approved);
+        expect(saved.items.single.destination.ssh?.validity, 'session');
+        expect(saved.items.single.expiresAt, isNull);
         expect(model.detail!.credentialSessionBound, isTrue);
         expect(find.text('凭据：不限时（限本聊天）'), findsOneWidget);
         if (evidence.isNotEmpty) {
@@ -146,19 +196,15 @@ void main() {
         }
         expect(
           model.detail!
-              .withExecution(
-                WorkspaceApprovalExecution(
+              .withBatchOperation(
+                WorkspaceCredentialBatchOperation(
                   requestId: saved.id,
-                  grantId: saved.id,
-                  operationId: 'unused',
-                  credential: model.detail!.credential!,
-                  plan: model.detail!.credential!.receiver,
-                  createdAt: now,
-                  state: WorkspaceExecutionState.preparing,
-                  processStarted: false,
-                  processEnded: false,
-                  cleanup: WorkspaceExecutionCleanup.notNeeded,
+                  operationId: 'op-1',
                   revision: 1,
+                  itemIds: [saved.items.single.id],
+                  state: 'checking',
+                  createdAt: now,
+                  observedAt: now,
                 ),
               )
               .credentialSessionBound,
@@ -171,17 +217,8 @@ void main() {
         ));
         expect(history.credentialSessionBound, isTrue);
         expect(history.credentialExpiresAt, isNull);
+        expect(history.scopes.single.expiresAt, isNull);
         expect(history.canRevoke, isTrue);
-        final credentialHistory = (await drive(
-          t,
-          () => source.credentials.history(
-            WorkspaceRecordRef(
-              WorkspaceRecordKind.credential,
-              saved.credentialId,
-            ),
-          ),
-        ));
-        expect(credentialHistory.single.expiresAt, isNull);
         final detail = await drive(t, () => source.approvals.read(saved.id));
         final revoke = WorkspaceApprovalChange(
           operationId: workspaceOperationId(),
@@ -192,8 +229,8 @@ void main() {
         final receipt = await drive(t, () => source.approvals.change(revoke));
         expect(receipt.operationId, revoke.operationId);
         expect(
-          f.service.owner.credentialGrantState(
-            f.service.owner.credentialUseRequests.single,
+          service.owner.credentialBatchState(
+            service.owner.credentialBatches.single,
           ),
           'revoked',
         );
@@ -207,7 +244,7 @@ void main() {
         model.dispose();
         await drive(t, source.dispose);
         var closed = false;
-        final closing = f.service.close().then((_) => closed = true);
+        final closing = service.close().then((_) => closed = true);
         for (var i = 0; i < 100 && !closed; i++) {
           await drive(t, () => Future<void>.delayed(Duration.zero));
           await t.pump(const Duration(milliseconds: 10));

@@ -338,13 +338,14 @@ void main() {
       final request = await service.agent.requestCredentialUse(
         session,
         CredentialUseInput.fromJson({
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': '合成验证',
           'credentials': [
             {'alias': 'token', 'credentialId': c.id, 'version': c.version},
           ],
           'launch': {
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': Platform.resolvedExecutable,
             'argv': ['api', 'user', '--method', 'GET'],
             'cwd': Directory.current.path,
@@ -368,10 +369,16 @@ void main() {
         p.token,
       );
       expect(
-        (await service.agent.consumeCredentialUse(
+        (await service.agent.beginCredentialUseOperation(
           session,
-          request.id,
-        )).credentialMaterial.stringValue,
+          CredentialOperationInput.fromJson({
+            'protocolVersion': 2,
+            'command': 'run-use',
+            'requestId': request.id,
+            'operationId': 'after-move',
+            'launch': request.toRequestInputJson()['launch'],
+          }),
+        )).material!.credentialMaterial.stringValue,
         'PRIVATE-TOKEN',
       );
       expect(service.owner.credential(c.id).useGeneration, c.useGeneration);

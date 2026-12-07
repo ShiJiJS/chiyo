@@ -16,7 +16,7 @@ void main() {
       var service = InformationService(
         repository: repo,
         credentialExecutableInspector: (path, receiver) async =>
-            ExecutableIdentity(path, 1, 1, 'sha256:fixture'),
+            ExecutableIdentity(path, 1, 1, 'sha256:${'a' * 64}'),
       );
       var c = await service.owner.createStringCredential(
         name: 'Synthetic',
@@ -37,13 +37,14 @@ void main() {
           service.agent.requestCredentialUse(
             session,
             CredentialUseInput.fromJson({
+              'protocolVersion': 2,
               'command': 'request-use',
               'purpose': 'Synthetic read',
               'credentials': [
                 {'alias': 'token', 'credentialId': c.id, 'version': 1},
               ],
               'launch': {
-                'receiver': 'gh_token',
+                'receiver': 'program_env',
                 'executable': Platform.resolvedExecutable,
                 'argv': ['api', 'user'],
                 'cwd': Directory.current.path,
@@ -60,10 +61,16 @@ void main() {
       );
       final used = await request();
       await service.owner.decideCredentialUse(used.id, approveCredential: true);
-      final material = await service.agent.consumeCredentialUse(
+      final material = (await service.agent.beginCredentialUseOperation(
         session,
-        used.id,
-      );
+        CredentialOperationInput.fromJson({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': used.id,
+          'operationId': 'runtime-op-1',
+          'launch': used.toRequestInputJson()['launch'],
+        }),
+      )).material!;
       await service.close();
       await repo.close();
       repo = await EncryptedInformationRepository.open(folder.path, keys);
@@ -81,7 +88,16 @@ void main() {
       );
       expect(service.owner.credentialExecutions.single.state, 'unknown');
       await expectLater(
-        service.agent.consumeCredentialUse(session, unused.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          CredentialOperationInput.fromJson({
+            'protocolVersion': 2,
+            'command': 'run-use',
+            'requestId': unused.id,
+            'operationId': 'after-reopen',
+            'launch': unused.toRequestInputJson()['launch'],
+          }),
+        ),
         throwsA(
           isA<CredentialUseFailure>().having(
             (e) => e.code,

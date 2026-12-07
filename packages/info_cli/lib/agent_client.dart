@@ -6,8 +6,6 @@ import 'package:crypto/crypto.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/protocol_json.dart';
 import 'package:info_remote/agent_connection.dart';
-import 'macos_bundled_tools.dart';
-import 'windows_bundled_tools.dart';
 import 'credential_output_filter.dart';
 import 'device_information_files.dart';
 import 'device_credential_journal.dart';
@@ -415,16 +413,7 @@ class AgentClient {
             ...existingCaps,
             for (final c in focusedCaps)
               if (!existingCaps.contains(c)) c,
-            if (!existingCaps.contains('credential-tools.v1'))
-              'credential-tools.v1',
           ];
-          final tools = result.containsKey('credentialTools')
-              ? result['credentialTools']
-              : (Platform.isWindows
-                        ? await WindowsBundledTools().read()
-                        : await MacBundledTools().read())
-                    .map((t) => t.toJson())
-                    .toList();
           return {
             ...result,
             'capabilities': mergedCaps,
@@ -435,8 +424,6 @@ class AgentClient {
                     .contains(receiver))
                   receiver,
             ],
-            'credentialToolScope': 'current_device',
-            'credentialTools': tools,
           };
         }
         return result;

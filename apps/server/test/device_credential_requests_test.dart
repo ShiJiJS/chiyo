@@ -116,7 +116,7 @@ void main() {
           ],
           'readFields': [FieldRef(item.id, item.fields.single.id).toJson()],
           'launch': {
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': windows
                 ? r'C:\device-not-server\gh.exe'
                 : '/device-not-server/gh',
@@ -263,7 +263,6 @@ void main() {
           containsAll([
             'credential-use-reuse.v1',
             'credential-device-execution.v1',
-            'credential-ssh-session-validity.v1',
           ]),
         );
         expect(

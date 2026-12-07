@@ -21,6 +21,7 @@ void main() {
       final server = await AgentServer.start(
         h.service.agent,
         port: 0,
+        enableReusableCredentialUse: true,
         credentialExecutionHandler: (session, input) =>
             host.execute(session, input),
       );
@@ -63,11 +64,9 @@ void main() {
         await root.delete(recursive: true);
       });
       final request = await h.approve();
-      final run = await client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final run = await client.execute(
+        h.runInput(request, operationId: 'expiry-op'),
+      );
       expect(run['status'], 'accepted');
       final id = run['executionId'];
       now = now.add(const Duration(minutes: 40));
@@ -95,14 +94,11 @@ void main() {
         }))['errorCode'],
         'output_unavailable',
       );
-      expect(
-        (await client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await client.execute(
+        h.runInput(request, operationId: 'expiry-op'),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], id);
       expect(h.service.owner.credentialExecutions, hasLength(1));
     },
     skip: !Platform.isWindows,
@@ -117,6 +113,7 @@ void main() {
       final server = await AgentServer.start(
         h.service.agent,
         port: 0,
+        enableReusableCredentialUse: true,
         credentialExecutionHandler: (session, input) =>
             host.execute(session, input),
       );
@@ -167,21 +164,13 @@ void main() {
       for (var i = 0; i < 17; i++) {
         final client = i.isEven ? a : b;
         final result = await client.execute({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Capacity test $i',
           'credentials': [
             {'alias': 'token', 'credentialId': h.credential.id, 'version': 1},
           ],
-          'launch': {
-            'receiver': 'gh_token',
-            'executable': h.executablePath,
-            'argv': ['api', 'user'],
-            'cwd': Directory.current.path,
-            'env': {
-              'GH_TOKEN': {'secret': 'token'},
-            },
-          },
+          'launch': h.launchPlan(),
         });
         expect(result['status'], 'pending');
         final id = result['requestId'] as String;
@@ -191,29 +180,20 @@ void main() {
       }
       final results = await Future.wait([
         for (var i = 0; i < 17; i++)
-          clients[i].execute({
-            'protocolVersion': 1,
-            'command': 'run-use',
-            'requestId': requests[i],
-          }),
+          clients[i].execute(h.runInput(requests[i], operationId: 'cap-$i')),
       ]);
       expect(results.where((r) => r['status'] == 'accepted'), hasLength(16));
       final denied = results.indexWhere(
         (r) => r['errorCode'] == 'execution_capacity',
       );
       expect(denied, greaterThanOrEqualTo(0));
-      expect(results[denied]['attemptConsumed'], isFalse);
-      expect(
-        h.service.owner.credentialUseRequests.where((r) => !r.attemptConsumed),
-        hasLength(1),
-      );
+      expect(results[denied]['operationClaimed'], isFalse);
+      expect(h.service.owner.credentialExecutions, hasLength(16));
       await release.writeAsString('release');
       await host.drain();
-      final resumed = await clients[denied].execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': requests[denied],
-      });
+      final resumed = await clients[denied].execute(
+        h.runInput(requests[denied], operationId: 'cap-$denied'),
+      );
       expect(resumed['status'], 'accepted');
       results[denied] = resumed;
       await host.drain();
@@ -245,13 +225,11 @@ void main() {
         hostedCredentialExecutions: true,
       );
       addTearDown(client.close);
-      final result = await client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final result = await client.execute(
+        h.runInput(request, operationId: 'unavail-op'),
+      );
       expect(result['errorCode'], 'service_unavailable');
-      expect(result['attemptConsumed'], isFalse);
+      expect(result['operationClaimed'], isFalse);
       expect(
         h.service.owner.credentialUseRequests.single.attemptConsumed,
         isFalse,
@@ -273,15 +251,14 @@ void main() {
         await host.drain();
         host.close();
       });
-      final pending = host.execute(h.client.sessionSecret!, {
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final pending = host.execute(
+        h.client.sessionSecret!,
+        h.runInput(request, operationId: 'closing-op'),
+      );
       host.close();
       final result = await pending;
       expect(result['errorCode'], 'service_unavailable');
-      expect(result['attemptConsumed'], isFalse);
+      expect(result['operationClaimed'], isFalse);
       expect(
         h.service.owner.credentialUseRequests.single.attemptConsumed,
         isFalse,
@@ -304,6 +281,7 @@ void main() {
       final server = await AgentServer.start(
         h.service.agent,
         port: 0,
+        enableReusableCredentialUse: true,
         connectionToken: appToken,
         libraryId: libraryId,
         credentialExecutionHandler: (session, input) =>
@@ -372,11 +350,13 @@ void main() {
         }
       }
 
-      final accepted = await call({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await call(
+        h.runInput(
+          request,
+          operationId: 'endpoint-op',
+          argv: ['api', 'user', '--method', 'GET'],
+        ),
+      );
       expect(accepted['status'], 'accepted');
       await host.drain();
       final status = await call({
@@ -391,14 +371,15 @@ void main() {
         'executionId': accepted['executionId'],
       });
       expect(output['chunks'], isNotEmpty);
-      expect(
-        (await call({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await call(
+        h.runInput(
+          request,
+          operationId: 'endpoint-op',
+          argv: ['api', 'user', '--method', 'GET'],
+        ),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], accepted['executionId']);
     },
     skip: !Platform.isWindows,
   );
@@ -413,6 +394,7 @@ void main() {
       final server = await AgentServer.start(
         h.service.agent,
         port: 0,
+        enableReusableCredentialUse: true,
         credentialExecutionHandler: (session, input) =>
             host.execute(session, input),
       );
@@ -440,11 +422,13 @@ void main() {
         sessionSecret: h.client.sessionSecret,
         hostedCredentialExecutions: true,
       );
-      final accepted = await first.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await first.execute(
+        h.runInput(
+          request,
+          operationId: 'survives-op',
+          argv: ['api', 'user', '--method', 'GET'],
+        ),
+      );
       expect(accepted['status'], 'accepted');
       first.close();
       final second = AgentClient(
@@ -473,14 +457,15 @@ void main() {
         'tokenMatches': true,
         'literalArguments': true,
       });
-      expect(
-        (await second.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await second.execute(
+        h.runInput(
+          request,
+          operationId: 'survives-op',
+          argv: ['api', 'user', '--method', 'GET'],
+        ),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], accepted['executionId']);
       final stranger = AgentClient(
         server.port,
         hostedCredentialExecutions: true,

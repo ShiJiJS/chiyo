@@ -365,7 +365,7 @@ void main() {
         ],
         'readFields': [for (final f in fields) f.toJson()],
         'launch': {
-          'receiver': 'gh_token',
+          'receiver': 'program_env',
           'executable': Platform.resolvedExecutable,
           'argv': ['api', 'user', '--method', 'GET'],
           'cwd': root.path,

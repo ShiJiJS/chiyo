@@ -7,10 +7,10 @@ void main(List<String> args) {
       'tokenMatches': Platform.environment['GH_TOKEN'] == 'synthetic-token',
       'argsMatch': args.join('|') == 'api|user|--method|GET',
       'privateConfig':
-          Platform.environment['GH_CONFIG_DIR'] ==
-              Platform.environment['HOME'] &&
-          Platform.environment['GH_HOST'] == 'github.com' &&
-          Platform.environment['GH_PROMPT_DISABLED'] == '1',
+          Platform.environment['HOME'] != null &&
+          Platform.environment['HOME'] ==
+              Platform.environment['XDG_CONFIG_HOME'] &&
+          Platform.environment['HOME'] == Platform.environment['USERPROFILE'],
       'sessionAbsent': Platform.environment.keys.every(
         (k) =>
             !k.contains('INFO_') &&

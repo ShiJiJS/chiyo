@@ -258,7 +258,7 @@ class DeviceCredentialFixture {
         {'alias': 'material', 'credentialId': c.id, 'version': 1},
       ],
       'launch': {
-        'receiver': 'gh_token',
+        'receiver': 'program_env',
         'executable': '/execution-device/gh',
         'argv': ['api', 'user'],
         'cwd': '/execution-device/work',

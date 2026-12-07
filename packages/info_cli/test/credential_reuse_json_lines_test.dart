@@ -53,7 +53,7 @@ void main() {
           {'alias': 'token', 'credentialId': h.credential.id, 'version': 1},
         ],
         'launch': {
-          'receiver': 'gh_token',
+          'receiver': 'program_env',
           'executable': h.executablePath,
           'argv': ['api', 'user'],
           'cwd': Directory.current.path,
@@ -73,8 +73,12 @@ void main() {
       final legacy = await command(
         Map<String, Object?>.from(input)..remove('protocolVersion'),
       );
-      expect(legacy['status'], 'pending');
-      expect(h.service.owner.credentialUseRequests.single.protocolVersion, 1);
+      expect(legacy['status'], 'invalid_request');
+      expect(
+        legacy['errorCode'],
+        anyOf('unsupported_receiver', 'unsupported_protocol'),
+      );
+      expect(h.service.owner.credentialUseRequests, isEmpty);
     },
     skip: Platform.environment['D6_LEGACY_CLI'] == null,
   );
@@ -138,7 +142,7 @@ void main() {
         'externalChatId': 'synthetic-v2-chat',
       });
       Map<String, Object?> launch(List<String> argv) => {
-        'receiver': 'gh_token',
+        'receiver': 'program_env',
         'executable': h.executablePath,
         'argv': argv,
         'cwd': root.path,

@@ -191,7 +191,7 @@ void main() {
           );
         });
         final launch = <String, dynamic>{
-          'receiver': file ? 'aws_shared_credentials' : 'gh_token',
+          'receiver': file ? 'program_file' : 'program_env',
           'executable': executable.path,
           'cwd': work.path,
           'argv': [
@@ -209,6 +209,7 @@ void main() {
           },
         };
         final requested = await callHost({
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Synthetic normal one-command receiver',
           'credentials': [
@@ -236,6 +237,7 @@ void main() {
           ),
         );
         Map<String, dynamic> operation(String id) => {
+          'protocolVersion': 2,
           'command': 'run-use',
           'requestId': request,
           'operationId': id,

@@ -86,6 +86,8 @@ void main() {
         '合成localhost主机',
         utf8.encode('[127.0.0.1]:$port $host\n'),
       );
+      final knownHosts = File('${fixture.root.path}/known_hosts');
+      await knownHosts.writeAsString('[127.0.0.1]:$port $host\n');
       var c = await service.owner.createFileCredential(
         name: '北辰测试 SSH 私钥',
         publicPurpose: '隔离原生验收',
@@ -102,12 +104,18 @@ void main() {
         discoverable: true,
       );
       Map<String, Object?> launch(List<String> remote) => {
-        'receiver': 'ssh_identity',
+        'receiver': 'program_file',
         'executable': ssh,
         'argv': [
           '-T',
+          '-F',
+          Platform.isWindows ? 'NUL' : '/dev/null',
           '-o',
           'BatchMode=yes',
+          '-o',
+          'StrictHostKeyChecking=yes',
+          '-o',
+          'UserKnownHostsFile=${knownHosts.path}',
           '-i',
           {'file': 'ssh_key'},
           '-p',

@@ -85,17 +85,8 @@ final class DeviceCredentialLaunch {
         requested.sshTrustSnapshotId != null) {
       throw const CredentialUseFailure('invalid_plan');
     }
-    final names = switch (requested.receiver) {
-      'gh_token' => {'gh', 'gh.exe'},
-      'aws_shared_credentials' => {'aws', 'aws.exe'},
-      'ssh_identity' => {'ssh', 'ssh.exe'},
-      _ => <String>{},
-    };
-    if (!requested.isProgramReceiver &&
-        !names.contains(
-          executable.path.split(RegExp(r'[/\\]')).last.toLowerCase(),
-        )) {
-      throw const CredentialUseFailure('unsupported_tool_version');
+    if (!requested.isProgramReceiver) {
+      throw const CredentialUseFailure('unsupported_receiver');
     }
     return requested.resolved(executable, cwd);
   }

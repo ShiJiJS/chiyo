@@ -59,11 +59,9 @@ Future<void> main() async {
         await root.delete(recursive: true);
       });
       final request = await h.approve(cwd: root.path);
-      final accepted = await client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await client.execute(
+        h.runInput(request, operationId: 'worker-protocol', cwd: root.path),
+      );
       expect(accepted['status'], 'accepted');
       await client.drainCredentialExecutions().timeout(
         const Duration(seconds: 8),
@@ -75,14 +73,12 @@ Future<void> main() async {
       });
       expect(status['executionState'], 'start_failed');
       expect(status['processStarted'], isFalse);
-      expect(
-        (await client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await client.execute(
+        h.runInput(request, operationId: 'worker-protocol', cwd: root.path),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionState'], 'start_failed');
+      expect(await marker.exists(), isFalse);
     },
     skip: !Platform.isWindows,
   );

@@ -42,13 +42,8 @@ extension _CredentialRuntimeService on InformationService {
     if (r.isFocusedFill && credential.form != CredentialForm.string) {
       throw const CredentialUseFailure('invalid_reference');
     }
-    if (r.isCommand &&
-        r.plan.receiver == 'ssh_identity' &&
-        (r.plan.sshTrustSnapshotId == null ||
-            r.plan.sshTrustSnapshotId != _sshHostTrust?.id ||
-            r.plan.internalMaterialHashes['ssh_known_hosts'] !=
-                _sshHostTrust?.sha256)) {
-      throw const CredentialUseFailure('receiver_not_ready');
+    if (r.isCommand && !r.plan.isProgramReceiver) {
+      throw const CredentialUseFailure('unsupported_receiver');
     }
     return credential;
   }
@@ -434,22 +429,14 @@ extension CredentialRuntimeAgentAccess on AgentAccess {
     CredentialUseInput input,
     ManagedCredential credential,
   ) {
-    final CredentialLaunchPlan launch;
-    if (input.launch.isProgramReceiver) {
-      if (input.protocolVersion != 2) {
-        throw const CredentialUseFailure('unsupported_protocol');
-      }
-      input.launch.validateProgramBindings(input.alias, credential.form);
-      launch = input.launch;
-    } else if (input.launch.receiver == 'aws_shared_credentials') {
-      launch = _service._validateAwsReceiver(input, credential);
-    } else if (input.launch.receiver == 'ssh_identity') {
-      launch = _service._validateSshReceiver(input, credential);
-    } else {
-      _validateTokenReceiver(input, credential);
-      launch = input.launch;
+    if (!input.launch.isProgramReceiver) {
+      throw const CredentialUseFailure('unsupported_receiver');
     }
-    return launch;
+    if (input.protocolVersion != 2) {
+      throw const CredentialUseFailure('unsupported_protocol');
+    }
+    input.launch.validateProgramBindings(input.alias, credential.form);
+    return input.launch;
   }
 
   Future<CredentialUseRequest> requestCredentialUse(
@@ -520,168 +507,6 @@ extension CredentialRuntimeAgentAccess on AgentAccess {
     _service._submitted.add(request.id);
     return request;
   });
-
-  void _validateTokenReceiver(CredentialUseInput input, ManagedCredential c) {
-    final plan = input.launch;
-    if (plan.receiver != 'gh_token') {
-      throw const CredentialUseFailure('unsupported_receiver');
-    }
-    if (c.form != CredentialForm.string) {
-      throw const CredentialUseFailure('invalid_reference');
-    }
-    final token = plan.env['GH_TOKEN'];
-    if (token == null ||
-        token.kind != LaunchValueKind.secret ||
-        token.value != input.alias) {
-      throw const CredentialUseFailure(
-        'invalid_reference',
-        fieldPath: 'launch.env.GH_TOKEN',
-      );
-    }
-    final raw = _service._currentCredentialMaterial(c);
-    if (raw.bytes.isEmpty || utf8.decode(raw.bytes).isEmpty) {
-      throw const CredentialUseFailure('material_prepare_failed');
-    }
-    for (final entry in plan.env.entries) {
-      if (entry.key == 'GH_TOKEN') continue;
-      if (entry.value.kind != LaunchValueKind.literal ||
-          !{'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1'}.entries.any(
-            (e) => e.key == entry.key && e.value == entry.value.value,
-          )) {
-        throw CredentialUseFailure(
-          'invalid_env',
-          fieldPath: 'launch.env.${entry.key}',
-        );
-      }
-    }
-    if (plan.argv.any((v) => v.kind != LaunchValueKind.literal)) {
-      throw const CredentialUseFailure(
-        'invalid_reference',
-        fieldPath: 'launch.argv',
-      );
-    }
-    final argv = plan.argv.map((v) => v.value).toList();
-    if (argv.isEmpty ||
-        !{
-          'repo',
-          'issue',
-          'pr',
-          'api',
-          'gist',
-          'release',
-          'workflow',
-          'run',
-          'search',
-          'status',
-        }.contains(argv.first)) {
-      throw const CredentialUseFailure(
-        'invalid_plan',
-        fieldPath: 'launch.argv[0]',
-      );
-    }
-    if (argv.any(
-      (a) =>
-          a == '--hostname' ||
-          a.startsWith('--hostname=') ||
-          a == '--web' ||
-          a == '-w',
-    )) {
-      throw const CredentialUseFailure(
-        'invalid_plan',
-        fieldPath: 'launch.argv',
-      );
-    }
-    if (argv.first == 'api') {
-      String? endpoint;
-      bool changesAuthentication(String header) => RegExp(
-        r'^\s*(authorization|host|proxy-authorization|cookie)\s*:',
-        caseSensitive: false,
-      ).hasMatch(header);
-      for (var i = 1; i < argv.length; i++) {
-        final value = argv[i];
-        final shortHeader = RegExp(r'^-[ip]*H(.*)$').firstMatch(value);
-        if (value.startsWith('--header=') || shortHeader != null) {
-          var header = value.startsWith('--header=')
-              ? value.substring(9)
-              : shortHeader!.group(1)!;
-          if (header.startsWith('=')) header = header.substring(1);
-          if (header.isEmpty) {
-            if (++i >= argv.length) {
-              throw const CredentialUseFailure(
-                'invalid_plan',
-                fieldPath: 'launch.argv',
-              );
-            }
-            header = argv[i];
-          }
-          if (changesAuthentication(header)) {
-            throw const CredentialUseFailure(
-              'invalid_plan',
-              fieldPath: 'launch.argv',
-            );
-          }
-        } else if (value == '--method' || value == '-X') {
-          if (i + 1 >= argv.length ||
-              !{'GET', 'POST', 'PUT', 'PATCH', 'DELETE'}.contains(argv[++i])) {
-            throw const CredentialUseFailure(
-              'invalid_plan',
-              fieldPath: 'launch.argv',
-            );
-          }
-        } else if (value.startsWith('--method=') ||
-            value.startsWith('-X') && value.length > 2) {
-          final method = value.startsWith('--method=')
-              ? value.substring(9)
-              : value.substring(2);
-          if (!{'GET', 'POST', 'PUT', 'PATCH', 'DELETE'}.contains(method)) {
-            throw const CredentialUseFailure(
-              'invalid_plan',
-              fieldPath: 'launch.argv',
-            );
-          }
-        } else if ({
-          '--header',
-          '-H',
-          '--field',
-          '-F',
-          '--raw-field',
-          '-f',
-          '--input',
-          '--jq',
-          '-q',
-          '--template',
-          '-t',
-          '--cache',
-        }.contains(value)) {
-          if (i + 1 >= argv.length) {
-            throw const CredentialUseFailure(
-              'invalid_plan',
-              fieldPath: 'launch.argv',
-            );
-          }
-          final argument = argv[++i];
-          if ({'--header', '-H'}.contains(value) &&
-              changesAuthentication(argument)) {
-            throw const CredentialUseFailure(
-              'invalid_plan',
-              fieldPath: 'launch.argv',
-            );
-          }
-        } else if (!value.startsWith('-') && endpoint == null) {
-          endpoint = value;
-        }
-      }
-      if (endpoint == null ||
-          endpoint.contains('://') ||
-          endpoint.startsWith('//') ||
-          endpoint.contains('\\')) {
-        throw const CredentialUseFailure(
-          'invalid_plan',
-          fieldPath: 'launch.argv',
-        );
-      }
-    }
-  }
 
   Map<String, Object?> credentialUseStatus(String session, String id) {
     final r = _service._sessionUseRequest(session, id, allowEnded: true);
@@ -852,9 +677,7 @@ extension CredentialRuntimeAgentAccess on AgentAccess {
         CredentialMaterialValue(c.id, c.version, c.form, material.bytes),
         r.alias,
         lease,
-        plan.receiver == 'ssh_identity'
-            ? {'ssh_known_hosts': _service._sshHostTrust!.bytes}
-            : const {},
+        const {},
         execution.jobName,
       );
     } on Object catch (e) {

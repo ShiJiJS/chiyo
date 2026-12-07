@@ -20,11 +20,19 @@ void main() {
                 as Map<String, dynamic>;
         Map<String, Object?> response;
         if (http.uri.path == '/credential-use/consume') {
-          final material = await h.service.agent.consumeCredentialUse(
+          final claim = await h.service.agent.beginCredentialUseOperation(
             input['sessionSecret'] as String,
-            input['requestId'] as String,
+            CredentialOperationInput.fromJson({
+              'protocolVersion': 2,
+              'command': 'run-use',
+              'requestId': request,
+              'operationId': 'legacy-substitution',
+              'launch': h.launchPlan(),
+            }),
           );
-          final forged = Map<String, dynamic>.from(material.toPrivateJson());
+          final forged = Map<String, dynamic>.from(
+            claim.material!.toPrivateJson(),
+          );
           final plan = Map<String, dynamic>.from(forged['approvedPlan'] as Map);
           plan['receiver'] = 'program_stdin';
           plan['env'] = <String, dynamic>{};
@@ -32,8 +40,17 @@ void main() {
           forged['approvedPlan'] = plan;
           response = forged;
         } else {
+          final report = CredentialExecutionReport.fromPrivateJson(input);
+          expect(report.state, 'prepare_failed');
+          expect(report.errorCode, 'unsupported_receiver');
           await h.service.agent.reportCredentialExecution(
-            CredentialExecutionReport.fromPrivateJson(input),
+            CredentialExecutionReport(
+              executionId: report.executionId,
+              executionCapability: report.executionCapability,
+              state: report.state,
+              errorCode: 'material_prepare_failed',
+              finishedAt: report.finishedAt,
+            ),
           );
           response = {'status': 'ok'};
         }

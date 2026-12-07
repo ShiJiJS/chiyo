@@ -19,13 +19,19 @@ void main() {
           request.id,
           approveCredential: true,
         );
-        final material = await service.agent.consumeCredentialUse(
+        final op = CredentialOperationInput.fromJson({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': request.id,
+          'operationId': 'job-$terminalState',
+          'launch': request.toRequestInputJson()['launch'],
+        });
+        final material = (await service.agent.beginCredentialUseOperation(
           session,
-          request.id,
-        );
+          op,
+        )).material!;
         final lease = ManagedCredentialFiles.reserve(material.materialLease!, [
           'credential.bin',
-          'aws-config',
         ]);
         await service.agent.registerCredentialMaterials(
           material.executionId,
@@ -37,7 +43,6 @@ void main() {
           'credential.bin',
           material.credentialMaterial.bytes,
         );
-        ManagedCredentialFiles.write(lease, 'aws-config', const []);
         final jobName =
             'Local\\AgentInfoRuntime-${material.executionId.substring(0, 32)}';
         final vm =
@@ -116,16 +121,12 @@ void main() {
         expect(cleaned.state, terminalState);
         expect(cleaned.exitCode, terminalState == 'unknown' ? isNull : 7);
         expect(await Directory(lease.path).exists(), isFalse);
-        await expectLater(
-          service.agent.consumeCredentialUse(session, request.id),
-          throwsA(
-            isA<CredentialUseFailure>().having(
-              (e) => e.code,
-              'code',
-              'attempt_consumed',
-            ),
-          ),
+        final repeated = await service.agent.beginCredentialUseOperation(
+          session,
+          op,
         );
+        expect(repeated.newlyClaimed, isFalse);
+        expect(repeated.material, isNull);
       },
       skip: !Platform.isWindows,
     );

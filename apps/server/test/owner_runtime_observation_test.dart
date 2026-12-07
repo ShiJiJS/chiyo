@@ -178,7 +178,7 @@ void main() {
           {'alias': 'material', 'credentialId': credential.id, 'version': 1},
         ],
         'launch': {
-          'receiver': 'aws_shared_credentials',
+          'receiver': 'program_file',
           'executable': '$deviceRoot/${Platform.isWindows ? 'aws.exe' : 'aws'}',
           'cwd': '$deviceRoot/work',
           'argv': ['sts', 'get-caller-identity', '--region', 'us-east-1'],

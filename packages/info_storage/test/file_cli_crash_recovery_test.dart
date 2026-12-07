@@ -24,7 +24,7 @@ void main() {
 import 'dart:io';
 Future<void> main(List<String> args) async {
   final material=File(Platform.environment['AWS_SHARED_CREDENTIALS_FILE']!);
-  final exact=(await material.readAsString()).contains('SYNTHETIC_CRASH_ONLY') && await File(Platform.environment['AWS_CONFIG_FILE']!).length()==0;
+  final exact=(await material.readAsString()).contains('SYNTHETIC_CRASH_ONLY');
   await File('ready').writeAsString(exact?'yes':'no',flush:true);
   final deadline=DateTime.now().add(const Duration(seconds:15));var count=0;
   while(!await File('release').exists()){
@@ -142,22 +142,23 @@ Future<void> main(List<String> args) async {
         'command': 'session',
         'chatLabel': 'Synthetic file crash',
       });
+      final launch = {
+        'receiver': 'program_file',
+        'executable': exe.path,
+        'argv': ['ssm', 'get-parameter', '--region', 'us-east-1'],
+        'cwd': root.path,
+        'env': {
+          'AWS_SHARED_CREDENTIALS_FILE': {'file': 'file'},
+        },
+      };
       final request = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': 'Verify durable file recovery',
         'credentials': [
           {'alias': 'file', 'credentialId': credential.id, 'version': 1},
         ],
-        'launch': {
-          'receiver': 'aws_shared_credentials',
-          'executable': exe.path,
-          'argv': ['ssm', 'get-parameter', '--region', 'us-east-1'],
-          'cwd': root.path,
-          'env': {
-            'AWS_SHARED_CREDENTIALS_FILE': {'file': 'file'},
-          },
-        },
+        'launch': launch,
       });
       expect(request['status'], 'pending');
       await service.owner.decideCredentialUse(
@@ -165,9 +166,11 @@ Future<void> main(List<String> args) async {
         approveCredential: true,
       );
       final started = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': request['requestId'],
+        'operationId': 'crash-file-op-1',
+        'launch': launch,
       });
       expect(started['status'], 'accepted');
       executionId = started['executionId'] as String;
@@ -244,10 +247,7 @@ Future<void> main(List<String> args) async {
       expect(recovered.state, 'unknown');
       expect(recovered.exitCode, isNull);
       expect(recovered.cleanupState, 'complete');
-      expect(
-        service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
-      );
+      expect(recovered.operationId, 'crash-file-op-1');
     },
     skip: !Platform.isWindows || compiled == null,
     timeout: const Timeout(Duration(seconds: 35)),

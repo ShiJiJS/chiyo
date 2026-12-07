@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'prototype_ui.dart';
 import 'settings_controls.dart';
 import 'tool_directory_access.dart';
-import 'bundled_tool_settings.dart';
 
 class ToolDirectorySettings extends StatefulWidget {
   const ToolDirectorySettings({
@@ -107,10 +106,9 @@ class _ToolDirectorySettingsState extends State<ToolDirectorySettings> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const BundledToolSettings(),
         SettingsRow(
           'Mac 外部工具目录',
-          '保存目录的读取访问，重开后恢复。macOS 本次选择可能临时允许写入；保存的读取范围在重开后生效。目录选择不授予程序执行权限，GH 和 AWS 请使用随包路径。',
+          '保存目录的读取访问，重开后恢复。macOS 本次选择可能临时允许写入；保存的读取范围在重开后生效。目录选择不授予程序执行权限；各类命令行工具统一由 chiyo exec 调用。',
           control: settingsAction(
             context,
             _busy ? '处理中…' : '选择工具目录',
@@ -135,7 +133,7 @@ class _ToolDirectorySettingsState extends State<ToolDirectorySettings> {
         if (!_busy && _snapshot != null && directories.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('尚未保存外部目录。随包 GH、AWS 和系统 SSH 不需要在此添加。'),
+            child: Text('尚未保存外部目录。'),
           ),
         for (final directory in directories)
           SettingsRow(

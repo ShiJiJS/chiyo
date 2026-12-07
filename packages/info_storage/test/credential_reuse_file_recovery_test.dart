@@ -39,7 +39,6 @@ Future<void> main(List<String> args) async {
   final exact=await material.readAsString()=='[default]\naws_access_key_id=TEST_ACCESS_ONLY\naws_secret_access_key=SYNTHETIC_MULTIOP_ONLY\n';
   final ready=File('ready-$name.tmp');
   await ready.writeAsString(jsonEncode({'matches':exact,
-    'configEmpty':await File(Platform.environment['AWS_CONFIG_FILE']!).length()==0,
     'sessionAbsent':!Platform.environment.containsKey('INFO_SESSION_SECRET'),
     'materialPath':material.path}),flush:true);
   await ready.rename('ready-$name.json');
@@ -177,7 +176,7 @@ Future<void> main(List<String> args) async {
         'chatLabel': 'Reusable file operations',
       });
       Map<String, dynamic> launch(String name) => {
-        'receiver': 'aws_shared_credentials',
+        'receiver': 'program_file',
         'executable': executable.path,
         'argv': [
           'ssm',
@@ -249,10 +248,7 @@ Future<void> main(List<String> args) async {
                       ).readAsString(),
                     )
                     as Map;
-        expect(
-          ready['matches'] && ready['configEmpty'] && ready['sessionAbsent'],
-          isTrue,
-        );
+        expect(ready['matches'] && ready['sessionAbsent'], isTrue);
         expect(
           ready['materialPath'],
           '${paths[i]}${Platform.pathSeparator}credential.bin',

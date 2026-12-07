@@ -5,8 +5,6 @@ import 'package:info_remote/agent_connection.dart';
 import 'package:info_workspace/approval_transport.dart';
 import 'package:info_workspace/workspace_source.dart';
 import 'package:test/test.dart';
-import '../../../packages/info_core/test/fixtures/ssh_session_fixture.dart'
-    show knownHostBytes;
 import 'support/device_credential_fixture.dart';
 
 void main() {
@@ -85,17 +83,12 @@ void main() {
   for (final windows in [false, true]) {
     for (final file in [false, true]) {
       test(
-        '${windows ? 'Windows' : 'POSIX'} ${file ? 'SSH file' : 'Token'} private device operation is issued once and reports synthetic remote facts without server filesystem/process checks',
+        '${windows ? 'Windows' : 'POSIX'} ${file ? 'File' : 'Token'} private device operation is issued once and reports synthetic remote facts without server filesystem/process checks',
         () async {
           final f = await DeviceCredentialFixture.create();
           addTearDown(f.dispose);
           const secret = 'SYNTHETIC_DEVICE_OPERATION_PRIVATE_BYTES';
           final c = await f.runtime.run(() async {
-            if (file)
-              await f.runtime.service.owner.configureSshKnownHosts(
-                'Synthetic trust',
-                knownHostBytes(),
-              );
             final raw = file
                 ? await f.runtime.service.owner.createFileCredential(
                     name: 'Synthetic identity',
@@ -123,26 +116,19 @@ void main() {
           });
           final session = chat['sessionSecret'] as String;
           final launch = <String, dynamic>{
-            'receiver': file ? 'ssh_identity' : 'gh_token',
+            'receiver': file ? 'program_file' : 'program_env',
             'executable': windows
                 ? (file
-                      ? r'C:\execution-device\ssh.exe'
+                      ? r'C:\execution-device\tool.exe'
                       : r'C:\execution-device\gh.exe')
-                : (file ? '/execution-device/ssh' : '/execution-device/gh'),
+                : (file ? '/execution-device/tool' : '/execution-device/gh'),
             'cwd': windows
                 ? r'C:\execution-device\work'
                 : '/execution-device/work',
             'argv': file
                 ? [
-                    '-T',
-                    '-o',
-                    'BatchMode=yes',
-                    '-i',
+                    '--identity',
                     {'file': 'material'},
-                    '-p',
-                    '2222',
-                    'developer@test.beichen.example',
-                    '/usr/bin/true',
                   ]
                 : ['api', 'user'],
             'env': file
@@ -201,7 +187,7 @@ void main() {
                 reviewToken: review.reviewToken,
                 action: WorkspaceApprovalAction.approve,
                 selected: review.scopes.map((s) => s.id),
-                credentialMinutes: file ? null : 15,
+                credentialMinutes: 15,
               ),
             ),
           );
@@ -267,7 +253,12 @@ void main() {
               ...statusBody,
               'launch': {
                 ...launch,
-                'argv': file ? ['changed'] : ['api', 'repos/other'],
+                'argv': file
+                    ? [
+                        '--changed',
+                        {'file': 'material'},
+                      ]
+                    : ['api', 'repos/other'],
               },
             },
           );
@@ -315,15 +306,7 @@ void main() {
                   ? r'C:\execution-device\info-managed-synthetic'
                   : '/execution-device/info-managed-synthetic',
               'SYNTHETIC_DIRECTORY_IDENTITY',
-              {
-                for (final name in [
-                  'credential.bin',
-                  'ssh-config',
-                  'known-hosts',
-                  'global-known-hosts',
-                ])
-                  name: 'SYNTHETIC_FILE_$name',
-              },
+              {'credential.bin': 'SYNTHETIC_FILE_credential.bin'},
             );
             final registration = <String, dynamic>{
               'executionId': id,

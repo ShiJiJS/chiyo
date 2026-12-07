@@ -58,8 +58,24 @@ void main() {
         'chatLabel': 'Isolated file CLI',
         'externalChatId': 'synthetic-file-cli',
       });
+      final launch = {
+        'receiver': 'program_file',
+        'executable': ready['executable'],
+        'argv': [
+          'ssm',
+          'get-parameter',
+          '--name',
+          '{{file:token}}',
+          '--region',
+          'us-east-1',
+        ],
+        'cwd': cwd.path,
+        'env': {
+          'AWS_SHARED_CREDENTIALS_FILE': {'file': 'token'},
+        },
+      };
       final request = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': 'Verify a scoped file path',
         'credentials': [
@@ -69,22 +85,7 @@ void main() {
             'version': ready['version'],
           },
         ],
-        'launch': {
-          'receiver': 'aws_shared_credentials',
-          'executable': ready['executable'],
-          'argv': [
-            'ssm',
-            'get-parameter',
-            '--name',
-            '{{file:token}}',
-            '--region',
-            'us-east-1',
-          ],
-          'cwd': cwd.path,
-          'env': {
-            'AWS_SHARED_CREDENTIALS_FILE': {'file': 'token'},
-          },
-        },
+        'launch': launch,
       });
       expect(request['status'], 'pending', reason: jsonEncode(request));
       owner.stdin.writeln(
@@ -97,9 +98,11 @@ void main() {
       );
       expect(jsonDecode(ownerLines.current), {'status': 'ok'});
       final run = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': request['requestId'],
+        'operationId': 'unicode-file-op',
+        'launch': launch,
       });
       expect(run['status'], 'accepted');
       late Map<String, dynamic> status;
@@ -140,7 +143,6 @@ void main() {
       expect(messages.first, {'unicodeMaterialPath': true});
       expect(messages.last, {
         'materialMatches': true,
-        'configEmpty': true,
         'privateAcl': true,
         'literalPreserved': true,
         'otherAuthAbsent': true,

@@ -71,7 +71,7 @@ class _Fixture {
           {'alias': 'token', 'credentialId': c.id, 'version': 1},
         ],
         'launch': {
-          'receiver': 'gh_token',
+          'receiver': 'program_env',
           'executable': Platform.resolvedExecutable,
           'argv': ['api', 'user'],
           'cwd': Directory.current.path,
@@ -196,7 +196,7 @@ void main() {
           executions[1] = executions[1].changed({
             'operationPlan': {
               ...executions[1].operationPlan!.toJson(),
-              'receiver': 'aws_shared_credentials',
+              'receiver': 'program_file',
             },
           });
       }
@@ -637,7 +637,7 @@ void main() {
             .map((b) => b.toRadixString(16).padLeft(2, '0'))
             .join();
         db.execute('PRAGMA key = "x\'$hex\'"');
-        expect(db.select('PRAGMA user_version').single.values.single, 38);
+        expect(db.select('PRAGMA user_version').single.values.single, 64);
       } finally {
         db.close();
       }
@@ -737,7 +737,7 @@ void main() {
         ]);
         final (path, key) = await f.backup();
         final preview = await f.repo.backups.inspect(path, key);
-        expect(preview.formatVersion, 7);
+        expect(preview.formatVersion, 27);
         expect(preview.credentialExecutionCount, 2);
         final payload = _payload(path, key);
         final rows = payload['tables']['credential_executions'] as List;
@@ -880,7 +880,7 @@ void main() {
             case 'missing-plan':
               e.remove('operationPlan');
             case 'receiver-change':
-              e['operationPlan']['receiver'] = 'aws_shared_credentials';
+              e['operationPlan']['receiver'] = 'program_file';
             case 'alias-change':
               e['operationPlan']['env']['GH_TOKEN']['secret'] = 'other-alias';
             case 'plan-identity':
@@ -914,7 +914,7 @@ void main() {
             isA<StorageFailure>().having(
               (e) => e.code,
               'code',
-              'invalid_backup',
+              defect == 'downgrade5' ? 'unsupported_backup' : 'invalid_backup',
             ),
           ),
           reason: defect,

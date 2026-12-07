@@ -60,7 +60,7 @@ void main() {
         repository: source,
         clock: () => now,
         credentialExecutableInspector: (p, r) async =>
-            ExecutableIdentity(p, 1, 1, 'sha256:fixture'),
+            ExecutableIdentity(p, 1, 1, 'sha256:${'a' * 64}'),
       );
       addTearDown(service.close);
       var c = await service.owner.createStringCredential(
@@ -87,6 +87,7 @@ void main() {
           service.agent.requestCredentialUse(
             session,
             CredentialUseInput.fromJson({
+              'protocolVersion': 2,
               'command': 'request-use',
               'agentName': 'Synthetic credential backup Agent',
               'externalChatId': 'synthetic-credential-backup-chat',
@@ -98,7 +99,7 @@ void main() {
                 {'alias': 'token', 'credentialId': c.id, 'version': 1},
               ],
               'launch': {
-                'receiver': 'gh_token',
+                'receiver': 'program_env',
                 'executable': Platform.resolvedExecutable,
                 'argv': ['api', 'user'],
                 'cwd': Directory.current.path,
@@ -116,10 +117,16 @@ void main() {
         approveCredential: true,
       );
       await service.owner.decideCredentialUse(used.id, approveCredential: true);
-      final material = await service.agent.consumeCredentialUse(
+      final material = (await service.agent.beginCredentialUseOperation(
         session,
-        used.id,
-      );
+        CredentialOperationInput.fromJson({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': used.id,
+          'operationId': 'backup-op-1',
+          'launch': used.toRequestInputJson()['launch'],
+        }),
+      )).material!;
       await source.commitCredentialRuntime(source.credentialUseRequests, [
         source.credentialExecutions.single.changed({
           'supervisorPid': 99991,
@@ -182,7 +189,16 @@ void main() {
         expect(facts, isNot(contains(absent)));
       }
       await expectLater(
-        restored.agent.consumeCredentialUse(session, unused.id),
+        restored.agent.beginCredentialUseOperation(
+          session,
+          CredentialOperationInput.fromJson({
+            'protocolVersion': 2,
+            'command': 'run-use',
+            'requestId': unused.id,
+            'operationId': 'after-restore',
+            'launch': unused.toRequestInputJson()['launch'],
+          }),
+        ),
         throwsA(isA<CredentialUseFailure>()),
       );
       final portable = '${root.path}/portable-history.aimbackup';
@@ -201,7 +217,7 @@ void main() {
       });
       expect(
         (await source.backups.inspect(portable, recovery)).formatVersion,
-        7,
+        27,
       );
       final privateRegistration = '${root.path}/private-registration.aimbackup';
       await _changeBackup(path, privateRegistration, recovery, (payload) {

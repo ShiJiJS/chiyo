@@ -1,6 +1,6 @@
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
-import 'credential_use_test.dart' show tokenRequest;
+import 'credential_use_test.dart' show tokenRequest, tokenOperation;
 
 void main() {
   test(
@@ -43,7 +43,10 @@ void main() {
       );
       expect(fact.attemptedAt, isNull);
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request),
+        ),
         throwsA(isA<CredentialUseFailure>()),
       );
     },

@@ -54,11 +54,9 @@ void main() {
         await root.delete(recursive: true);
       });
       final request = await h.approve(cwd: root.path);
-      final accepted = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await h.client.execute(
+        h.runInput(request, operationId: 'reg-fail', cwd: root.path),
+      );
       expect(accepted['status'], 'accepted');
       await h.client.drainCredentialExecutions();
       expect(repository.rejected, 1);
@@ -67,18 +65,13 @@ void main() {
       expect(record.state, 'start_failed');
       expect(record.processStarted, isFalse);
       expect(record.exitCode, isNull);
-      expect(
-        h.service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
+      expect(record.operationId, 'reg-fail');
+      final replay = await h.client.execute(
+        h.runInput(request, operationId: 'reg-fail', cwd: root.path),
       );
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
-      );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionState'], 'start_failed');
+      expect(await marker.exists(), isFalse);
     },
     skip: !Platform.isWindows && !Platform.isMacOS,
   );

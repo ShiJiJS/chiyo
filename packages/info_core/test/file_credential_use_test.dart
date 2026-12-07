@@ -39,19 +39,19 @@ Future<(InformationService, String, ManagedCredential)> fileSession({
 
 CredentialUseInput awsInput(
   ManagedCredential c, {
-  int protocolVersion = 1,
+  int protocolVersion = 2,
   List<Object?>? argv,
   Map<String, Object?>? env,
   String? cwd,
 }) => CredentialUseInput.fromJson({
   if (protocolVersion != 1) 'protocolVersion': protocolVersion,
   'command': 'request-use',
-  'purpose': 'Run an approved local AWS operation',
+  'purpose': 'Run an approved local file operation',
   'credentials': [
     {'alias': 'aws_key', 'credentialId': c.id, 'version': c.version},
   ],
   'launch': {
-    'receiver': 'aws_shared_credentials',
+    'receiver': 'program_file',
     'executable': Platform.resolvedExecutable,
     'argv':
         argv ??
@@ -78,37 +78,7 @@ CredentialUseInput awsInput(
 
 void main() {
   test(
-    'AWS files cannot introduce credential processes, other profiles or duplicate authentication values',
-    () async {
-      for (final content in [
-        '[default]\ncredential_process = external-command\n',
-        '$syntheticAwsFile\n[other]\naws_access_key_id = OTHER\n',
-        '${syntheticAwsFile}aws_access_key_id = OTHER\n',
-        '[default]\naws_access_key_id = TEST\nsso_session = existing-account\n',
-      ]) {
-        final (service, session, credential) = await fileSession(
-          content: content,
-        );
-        try {
-          await expectLater(
-            service.agent.requestCredentialUse(session, awsInput(credential)),
-            throwsA(
-              isA<CredentialUseFailure>().having(
-                (e) => e.code,
-                'code',
-                'material_prepare_failed',
-              ),
-            ),
-          );
-          expect(service.owner.credentialUseRequests, isEmpty);
-        } finally {
-          await service.close();
-        }
-      }
-    },
-  );
-  test(
-    'owner approves one immutable AWS file plan with an explicit isolated configuration, not a shell placeholder',
+    'owner approves one immutable program file plan without expanding shell placeholders',
     () async {
       final (service, session, c) = await fileSession();
       addTearDown(service.close);
@@ -125,12 +95,6 @@ void main() {
         LaunchValueKind.file,
       );
       expect(
-        request.plan.env['AWS_CONFIG_FILE']!.kind,
-        LaunchValueKind.internalMaterial,
-      );
-      expect(request.plan.env['AWS_EC2_METADATA_DISABLED']!.value, 'true');
-      expect(request.plan.env['AWS_CLI_AUTO_PROMPT']!.value, 'off');
-      expect(
         CredentialUseRequest.fromJson(request.toJson()).plan.planHash,
         request.plan.planHash,
       );
@@ -142,10 +106,18 @@ void main() {
         request.id,
         approveCredential: true,
       );
-      final material = await service.agent.consumeCredentialUse(
+      final op = CredentialOperationInput.fromJson({
+        'protocolVersion': 2,
+        'command': 'run-use',
+        'requestId': request.id,
+        'operationId': 'file-op-1',
+        'launch': request.toRequestInputJson()['launch'],
+      });
+      final claim = await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
+        op,
       );
+      final material = claim.material!;
       addTearDown(() async {
         await service.agent.reportCredentialExecution(
           CredentialExecutionReport(
@@ -160,16 +132,12 @@ void main() {
       });
       expect(material.credentialMaterial.bytes, utf8.encode(syntheticAwsFile));
       expect(material.approvedPlan.planHash, request.plan.planHash);
-      await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
-        throwsA(
-          isA<CredentialUseFailure>().having(
-            (e) => e.code,
-            'code',
-            'attempt_consumed',
-          ),
-        ),
+      final duplicate = await service.agent.beginCredentialUseOperation(
+        session,
+        op,
       );
+      expect(duplicate.newlyClaimed, isFalse);
+      expect(duplicate.material, isNull);
     },
     skip: !Platform.isWindows,
   );

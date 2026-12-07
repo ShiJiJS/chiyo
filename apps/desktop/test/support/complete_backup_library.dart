@@ -263,7 +263,7 @@ Future<void> _runNativeToken(
     });
     expect((await client.openLifecycleSession('合成真实执行'))['status'], 'ok');
     final launch = <String, dynamic>{
-      'receiver': 'gh_token',
+      'receiver': 'program_env',
       'executable': executable.path,
       'argv': ['api', 'user', counter.path, release.path],
       'cwd': work.path,

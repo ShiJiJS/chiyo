@@ -264,7 +264,7 @@ void main() {
             {'alias': 'token', 'credentialId': c.id, 'version': c.version},
           ],
           'launch': {
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': Platform.resolvedExecutable,
             'argv': ['api', 'user'],
             'cwd': Directory.current.path,

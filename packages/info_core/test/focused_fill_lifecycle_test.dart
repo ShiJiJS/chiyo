@@ -102,7 +102,7 @@ void main() {
             {'alias': 'token', 'credentialId': f.credential.id, 'version': 1},
           ],
           'launch': {
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': Platform.resolvedExecutable,
             'argv': ['api', 'user'],
             'cwd': Directory.current.path,

@@ -391,8 +391,10 @@ Future<ExecutableIdentity> inspectCredentialExecutable(
   String path,
   String receiver,
 ) async {
-  Directory? probe;
   try {
+    if (!CredentialLaunchPlan.programReceivers.contains(receiver)) {
+      throw const CredentialUseFailure('unsupported_receiver');
+    }
     final file = File(path);
     final canonical = await file.resolveSymbolicLinks();
     final stat = await file.stat();
@@ -401,83 +403,6 @@ Future<ExecutableIdentity> inspectCredentialExecutable(
         'invalid_plan',
         fieldPath: 'launch.executable',
       );
-    }
-    final name = canonical.split(RegExp(r'[/\\]')).last.toLowerCase();
-    final names = switch (receiver) {
-      'gh_token' => {'gh', 'gh.exe'},
-      'aws_shared_credentials' => {'aws', 'aws.exe'},
-      'ssh_identity' => {'ssh', 'ssh.exe'},
-      _ => <String>{},
-    };
-    if (!CredentialLaunchPlan.programReceivers.contains(receiver) &&
-        !names.contains(name)) {
-      throw const CredentialUseFailure('unsupported_tool_version');
-    }
-    if (CredentialLaunchPlan.programReceivers.contains(receiver)) {
-      return ExecutableIdentity(
-        canonical,
-        stat.size,
-        stat.modified.microsecondsSinceEpoch,
-        'sha256:${sha256.convert(await file.readAsBytes())}',
-      );
-    }
-    probe = await Directory.systemTemp.createTemp('info-tool-probe-');
-    // macOS /var is an ancestor alias. Keep the created directory's canonical
-    // identity so the cleanup check below recognizes our own probe directory.
-    probe = Directory(await probe.resolveSymbolicLinks());
-    final environment = <String, String>{
-      'HOME': probe.path,
-      'USERPROFILE': probe.path,
-      'APPDATA': probe.path,
-      'LOCALAPPDATA': probe.path,
-      'XDG_CONFIG_HOME': probe.path,
-      'XDG_STATE_HOME': probe.path,
-      'GH_CONFIG_DIR': probe.path,
-      if (Platform.isWindows) 'ProgramData': probe.path,
-      if (Platform.isWindows)
-        'WINDIR': Platform.environment['SystemRoot'] ?? '',
-      if (Platform.isWindows)
-        'SystemRoot': Platform.environment['SystemRoot'] ?? '',
-      if (Platform.isWindows) 'TEMP': probe.path,
-      if (Platform.isWindows) 'TMP': probe.path,
-      if (!Platform.isWindows) 'PATH': '/usr/bin:/bin',
-      if (!Platform.isWindows) 'LANG': 'C.UTF-8',
-      if (!Platform.isWindows) 'TMPDIR': probe.path,
-    };
-    final result = Platform.isMacOS
-        ? await macos_probe.probeMacOsToolVersion(
-            canonical,
-            receiver == 'ssh_identity' ? '-V' : '--version',
-            probe.path,
-            environment,
-          )
-        : await Process.run(
-            canonical,
-            [receiver == 'ssh_identity' ? '-V' : '--version'],
-            workingDirectory: probe.path,
-            // An empty environment block is rejected by CreateProcess on this
-            // Windows runtime (error 87). Retain only the system loader location,
-            // never the invoking process's authentication/configuration variables.
-            environment: environment,
-            includeParentEnvironment: false,
-            runInShell: false,
-          ).timeout(const Duration(seconds: 5));
-    final version = switch (receiver) {
-      'gh_token' => r'^gh version 2\.102\.0(?:\s|$)',
-      'aws_shared_credentials' => r'^aws-cli/2\.38\.1(?:\s|$)',
-      // Each native receiver is admitted only at the version independently
-      // exercised on that platform. The launch plan also freezes its digest.
-      _ =>
-        Platform.isMacOS
-            ? r'^OpenSSH_10\.(?:3|5)p1(?:,|\s|$)'
-            : r'^OpenSSH_for_Windows_9\.5p2(?:,|\s|$)',
-    };
-    if (result.exitCode != 0 ||
-        !RegExp(version).hasMatch(
-          (receiver == 'ssh_identity' ? result.stderr : result.stdout)
-              as String,
-        )) {
-      throw const CredentialUseFailure('unsupported_tool_version');
     }
     return ExecutableIdentity(
       canonical,
@@ -492,24 +417,6 @@ Future<ExecutableIdentity> inspectCredentialExecutable(
       'invalid_plan',
       fieldPath: 'launch.executable',
     );
-  } finally {
-    if (probe != null) {
-      try {
-        final actual = await probe.resolveSymbolicLinks();
-        final parent = await Directory.systemTemp.resolveSymbolicLinks();
-        final comparable = Platform.isWindows ? actual.toLowerCase() : actual;
-        final expected = Platform.isWindows
-            ? probe.path.toLowerCase()
-            : probe.path;
-        final prefix =
-            '${Platform.isWindows ? parent.toLowerCase() : parent}${Platform.pathSeparator}';
-        if (comparable == expected && comparable.startsWith(prefix)) {
-          await probe.delete(recursive: true);
-        }
-      } on FileSystemException {
-        // A failed private cache cleanup does not reveal submitted values.
-      }
-    }
   }
 }
 
@@ -519,10 +426,12 @@ class CredentialLaunchPlan {
     'program_env',
     'program_file',
   };
-  static const supportedReceivers = [
+  static const archivedReceivers = {
     'gh_token',
     'aws_shared_credentials',
     'ssh_identity',
+  };
+  static const supportedReceivers = [
     'program_stdin',
     'program_env',
     'program_file',
@@ -557,6 +466,7 @@ class CredentialLaunchPlan {
     Map<String, dynamic> j, {
     bool allowInternal = false,
     bool allowPortablePaths = false,
+    bool allowArchivedReceivers = false,
   }) {
     _useShape(j, {'receiver', 'executable', 'argv', 'cwd', 'env'}, {'stdin'});
     final receiver = _useText(
@@ -565,7 +475,8 @@ class CredentialLaunchPlan {
       max: 64,
       empty: false,
     );
-    if (!supportedReceivers.contains(receiver)) {
+    if (!supportedReceivers.contains(receiver) &&
+        !(allowArchivedReceivers && archivedReceivers.contains(receiver))) {
       throw const CredentialUseFailure('unsupported_receiver');
     }
     if ((receiver == 'program_stdin') != j.containsKey('stdin')) {
@@ -685,12 +596,13 @@ class CredentialLaunchPlan {
       ..remove('executableIdentity')
       ..remove('sshTrustSnapshotId')
       ..remove('internalMaterialHashes');
-    // Archived plans describe another device's past facts. Request parsing
-    // still requires this OS's absolute paths and runtime revalidates tools.
+    // Archived plans describe another device's past facts or retired fixed-tool
+    // receivers. Request parsing still accepts only generic program receivers.
     final plan = CredentialLaunchPlan.parse(
       shape,
       allowInternal: true,
       allowPortablePaths: true,
+      allowArchivedReceivers: true,
     );
     final resolved = plan.resolved(
       ExecutableIdentity.fromJson(
@@ -936,8 +848,7 @@ class CredentialUseRequest {
   final bool credentialApproved, attemptConsumed;
   final DateTime? credentialExpiresAt, fieldExpiresAt;
   final CredentialUseValidity credentialValidity;
-  bool get supportsSessionValidity =>
-      protocolVersion == 2 && isCommand && plan.receiver == 'ssh_identity';
+  bool get supportsSessionValidity => false;
   bool credentialGrantExpired(DateTime now) =>
       credentialValidity != CredentialUseValidity.session &&
       (credentialExpiresAt == null || !now.isBefore(credentialExpiresAt!));

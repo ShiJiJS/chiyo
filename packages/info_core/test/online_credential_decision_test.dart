@@ -104,7 +104,7 @@ void main() {
               ],
               'readFields': fields.map((f) => f.toJson()).toList(),
               'launch': {
-                'receiver': 'gh_token',
+                'receiver': 'program_env',
                 'executable': '/device/gh',
                 'argv': ['api', 'user'],
                 'cwd': '/device/work',

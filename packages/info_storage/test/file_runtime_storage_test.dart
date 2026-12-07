@@ -20,7 +20,7 @@ void main() {
       var service = InformationService(
         repository: repository,
         credentialExecutableInspector: (path, receiver) async =>
-            ExecutableIdentity(path, 1, 1, 'sha256:controlled'),
+            ExecutableIdentity(path, 1, 1, 'sha256:${'a' * 64}'),
       );
       CredentialMaterialLease? lease;
       addTearDown(() async {
@@ -56,6 +56,7 @@ void main() {
       final request = await service.agent.requestCredentialUse(
         session,
         CredentialUseInput.fromJson({
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Controlled file preparation',
           'credentials': [
@@ -66,7 +67,7 @@ void main() {
             },
           ],
           'launch': {
-            'receiver': 'aws_shared_credentials',
+            'receiver': 'program_file',
             'executable': Platform.resolvedExecutable,
             'argv': ['sts', 'get-caller-identity', '--region', 'us-east-1'],
             'cwd': Directory.current.path,
@@ -80,13 +81,19 @@ void main() {
         request.id,
         approveCredential: true,
       );
-      final material = await service.agent.consumeCredentialUse(
+      final op = CredentialOperationInput.fromJson({
+        'protocolVersion': 2,
+        'command': 'run-use',
+        'requestId': request.id,
+        'operationId': 'file-storage-op-1',
+        'launch': request.toRequestInputJson()['launch'],
+      });
+      final material = (await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
-      );
+        op,
+      )).material!;
       lease = ManagedCredentialFiles.reserve(material.materialLease!, [
         'credential.bin',
-        'aws-config',
       ]);
       await service.agent.registerCredentialMaterials(
         material.executionId,
@@ -98,7 +105,6 @@ void main() {
         'credential.bin',
         material.credentialMaterial.bytes,
       );
-      ManagedCredentialFiles.write(lease, 'aws-config', const []);
       await service.close();
       await repository.close();
       repository = await EncryptedInformationRepository.open(
@@ -117,7 +123,7 @@ void main() {
         isNot(contains(material.executionCapability)),
       );
       await expectLater(
-        service.agent.consumeCredentialUse(session, request.id),
+        service.agent.beginCredentialUseOperation(session, op),
         throwsA(
           isA<CredentialUseFailure>().having(
             (e) => e.code,

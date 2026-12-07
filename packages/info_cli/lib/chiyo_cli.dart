@@ -737,7 +737,6 @@ class ChiyoCli {
       'appRunning': true,
       'sessionValid': true,
       'capabilities': capabilities['capabilities'],
-      'credentialTools': capabilities['credentialTools'] ?? const [],
       'targetChecked': false,
     };
     final batchSupported = (capabilities['capabilities'] as List? ?? [])

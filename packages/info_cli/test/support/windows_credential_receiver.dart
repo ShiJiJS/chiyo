@@ -15,18 +15,6 @@ Future<void> main(List<String> args) async {
   final name = File(
     Platform.resolvedExecutable,
   ).uri.pathSegments.last.toLowerCase();
-  if (args.length == 1 && {'--version', '-V'}.contains(args.single)) {
-    if (name == 'ssh.exe') {
-      stderr.writeln(
-        'OpenSSH_for_Windows_9.5p2, synthetic validation receiver',
-      );
-    } else {
-      stdout.writeln(
-        name == 'gh.exe' ? 'gh version 2.102.0' : 'aws-cli/2.38.1',
-      );
-    }
-    return;
-  }
   final kind = name.split('.').first;
   final work = Directory.current;
   final counter = File('${work.path}/$kind-counter');

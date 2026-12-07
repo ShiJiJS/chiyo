@@ -4,47 +4,45 @@ import 'credential_use_test.dart' show tokenRequest;
 
 void main() {
   test(
-    'every new credential and field duration shares the exact absolute deadline in both protocols',
+    'every new credential and field duration shares the exact absolute deadline',
     () async {
-      for (final version in [1, 2]) {
-        var now = DateTime.utc(2026, 11, 11);
-        final (s, session, base) = await tokenRequest(
-          protocolVersion: version,
-          clock: () => now,
+      var now = DateTime.utc(2026, 11, 11);
+      final (s, session, base) = await tokenRequest(
+        protocolVersion: 2,
+        clock: () => now,
+      );
+      addTearDown(s.close);
+      final item = await s.owner.createInformation('合成地址', '', [
+        const FieldInput('主机', '', 'synthetic.invalid'),
+      ]);
+      final field = FieldRef(item.id, item.fields.single.id);
+      for (final minutes in [120, 240, 480, 1440]) {
+        final r = await s.agent.requestCredentialUse(
+          session,
+          CredentialUseInput.fromJson({
+            ...base.toRequestInputJson(),
+            'readFields': [field.toJson()],
+          }),
         );
-        addTearDown(s.close);
-        final item = await s.owner.createInformation('合成地址', '', [
-          const FieldInput('主机', '', 'synthetic.invalid'),
-        ]);
-        final field = FieldRef(item.id, item.fields.single.id);
-        for (final minutes in [120, 240, 480, 1440]) {
-          final r = await s.agent.requestCredentialUse(
-            session,
-            CredentialUseInput.fromJson({
-              ...base.toRequestInputJson(),
-              'readFields': [field.toJson()],
-            }),
-          );
-          await s.owner.decideCredentialUse(
-            r.id,
-            approveCredential: true,
-            fields: [field],
-            lifetime: Duration(minutes: minutes),
-            fieldLifetime: Duration(minutes: minutes),
-          );
-          final saved = s.owner.credentialUseRequests.singleWhere(
-            (x) => x.id == r.id,
-          );
-          final end = now.add(Duration(minutes: minutes));
-          expect(saved.credentialExpiresAt, end);
-          expect(saved.fieldExpiresAt, end);
-          now = end.subtract(const Duration(milliseconds: 1));
-          expect(s.owner.credentialGrantState(saved), 'available');
-          expect(s.owner.credentialFieldGrantState(saved), 'available');
-          now = end;
-          expect(s.owner.credentialGrantState(saved), 'expired');
-          expect(s.owner.credentialFieldGrantState(saved), 'expired');
-        }
+        await s.owner.decideCredentialUse(
+          r.id,
+          approveCredential: true,
+          fields: [field],
+          lifetime: Duration(minutes: minutes),
+          fieldLifetime: Duration(minutes: minutes),
+        );
+        final saved = s.owner.credentialUseRequests.singleWhere(
+          (x) => x.id == r.id,
+        );
+        final end = now.add(Duration(minutes: minutes));
+        expect(saved.credentialExpiresAt, end);
+        expect(saved.fieldExpiresAt, end);
+        now = end.subtract(const Duration(milliseconds: 1));
+        expect(s.owner.credentialGrantState(saved), 'available');
+        expect(s.owner.credentialFieldGrantState(saved), 'available');
+        now = end;
+        expect(s.owner.credentialGrantState(saved), 'expired');
+        expect(s.owner.credentialFieldGrantState(saved), 'expired');
       }
     },
   );

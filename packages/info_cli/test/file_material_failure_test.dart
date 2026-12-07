@@ -99,11 +99,13 @@ void main() {
       final request = await h.approve(
         argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
       );
-      final run = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final run = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'replace-op',
+          argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+        ),
+      );
       await h.client.drainCredentialExecutions();
       final status = await h.client.execute({
         'command': 'execution-status',
@@ -125,14 +127,15 @@ void main() {
         'cleanup_identity_mismatch',
       );
       expect(await File(path!).readAsString(), 'foreign-file-must-survive');
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'replace-op',
+          argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+        ),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], run['executionId']);
     },
     skip: !Platform.isWindows,
   );
@@ -155,11 +158,13 @@ void main() {
       final request = await h.approve(
         argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
       );
-      final run = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final run = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'audit-fail-op',
+          argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+        ),
+      );
       expect(run['status'], 'accepted');
       await h.client.drainCredentialExecutions();
       final status = await h.client.execute({
@@ -169,7 +174,7 @@ void main() {
       expect(status['executionState'], 'prepare_failed');
       expect(status['errorCode'], 'audit_unavailable');
       expect(status['processStarted'], isFalse);
-      expect(status['attemptConsumed'], isTrue);
+      expect(status['operationClaimed'], isTrue);
       expect(status['cleanupState'], 'complete');
       expect(repository.emptyAtFailure, isTrue);
       expect(started, isFalse);
@@ -179,14 +184,15 @@ void main() {
         ).exists(),
         isFalse,
       );
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'audit-fail-op',
+          argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+        ),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionState'], 'prepare_failed');
     },
     skip: !Platform.isWindows,
   );

@@ -5,8 +5,6 @@ import 'package:info_storage/info_storage.dart';
 import 'package:test/test.dart';
 import 'storage_test.dart' show TestKeyStore;
 import 'backup_setup.dart';
-import '../../info_core/test/fixtures/ssh_session_fixture.dart'
-    show knownHostBytes;
 
 void main() {
   late Directory root;
@@ -87,7 +85,7 @@ void main() {
         .map((f) => FieldRef(item.id, f.id).toJson())
         .toList(),
     'launch': {
-      'receiver': 'gh_token',
+      'receiver': 'program_env',
       'executable': '/executing-device/gh',
       'argv': ['api', 'user'],
       'cwd': '/executing-device/work',
@@ -581,84 +579,6 @@ void main() {
         ),
         fails('session_mismatch'),
       );
-    },
-  );
-
-  test(
-    'session SSH grant survives days and restart but ends with the original chat',
-    () async {
-      final c = await runtime.run(() async {
-        await runtime.service.owner.configureSshKnownHosts(
-          'Synthetic trust',
-          knownHostBytes(),
-        );
-        final raw = await runtime.service.owner.createFileCredential(
-          name: 'Synthetic SSH',
-          publicPurpose: '',
-          fileName: 'identity',
-          bytes: utf8.encode('SYNTHETIC_NOT_A_REAL_KEY'),
-        );
-        return runtime.service.owner.updateCredentialMetadata(
-          raw.id,
-          raw.revision,
-          name: raw.name,
-          publicPurpose: '',
-          privateNote: '',
-          suggestedBinding: 'key',
-          discoverable: true,
-        );
-      });
-      final value = CredentialUseInput.fromJson({
-        'protocolVersion': 2,
-        'command': 'request-use',
-        'purpose': 'Synthetic SSH',
-        'credentials': [
-          {'alias': 'key', 'credentialId': c.id, 'version': 1},
-        ],
-        'launch': {
-          'receiver': 'ssh_identity',
-          'executable': '/executing-device/ssh',
-          'argv': [
-            '-T',
-            '-o',
-            'BatchMode=yes',
-            '-i',
-            {'file': 'key'},
-            '-p',
-            '2222',
-            'developer@test.beichen.example',
-            '/usr/bin/true',
-          ],
-          'cwd': '/executing-device/work',
-          'env': <String, dynamic>{},
-        },
-      }, allowPortableLaunchPaths: true);
-      final r = await runtime.run(
-        () => runtime.service.agent.requestDeviceCredentialUse(
-          device,
-          chat.sessionSecret,
-          value,
-          prepared(value),
-        ),
-      );
-      await runtime.run(
-        () => runtime.service.owner.decideCredentialUse(
-          r.id,
-          approveCredential: true,
-          lifetime: null,
-        ),
-      );
-      now = now.add(const Duration(days: 4));
-      await reopen();
-      expect(decision(r.id)['state'], 'available');
-      expect(decision(r.id)['validity'], 'session');
-      expect(decision(r.id)['expiresAt'], isNull);
-      await runtime.run(
-        () =>
-            runtime.service.agent.endSessionWithCapability(chat.endCapability),
-      );
-      await reopen();
-      expect(decision(r.id)['state'], 'revoked');
     },
   );
 }

@@ -137,6 +137,8 @@ Future<void> runMacWorkerRecovery(
     'Synthetic loopback only',
     utf8.encode('[127.0.0.1]:$port $host\n'),
   );
+  final knownHosts = File('$directory/known_hosts');
+  await knownHosts.writeAsString('[127.0.0.1]:$port $host\n');
   var credential = await owner.createFileCredential(
     name: 'Synthetic lifecycle SSH',
     publicPurpose: '',
@@ -172,12 +174,18 @@ Future<void> runMacWorkerRecovery(
   );
   await client.execute({'command': 'session', 'chatLabel': 'Synthetic worker'});
   final launch = {
-    'receiver': 'ssh_identity',
+    'receiver': 'program_file',
     'executable': '/usr/bin/ssh',
     'argv': [
       '-T',
+      '-F',
+      '/dev/null',
       '-o',
       'BatchMode=yes',
+      '-o',
+      'StrictHostKeyChecking=yes',
+      '-o',
+      'UserKnownHostsFile=${knownHosts.path}',
       '-i',
       {'file': 'ssh_key'},
       '-p',

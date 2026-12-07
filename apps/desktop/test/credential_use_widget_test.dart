@@ -8,7 +8,7 @@ import 'package:info_desktop/prototype_dialog.dart';
 
 Future<(InformationService, String, CredentialUseRequest)> fixture({
   MemoryInformationRepository? repository,
-  int protocolVersion = 1,
+  int protocolVersion = 2,
   DateTime Function()? clock,
   String? executable,
 }) async {
@@ -46,7 +46,7 @@ Future<(InformationService, String, CredentialUseRequest)> fixture({
         {'alias': 'deploy_token', 'credentialId': c.id, 'version': 1},
       ],
       'launch': {
-        'receiver': 'gh_token',
+        'receiver': 'program_env',
         'executable': executable ?? Platform.resolvedExecutable,
         'argv': ['repo', 'view', 'northstar/docs'],
         'cwd': Directory.current.path,
@@ -78,9 +78,19 @@ void main() {
           approveCredential: true,
         ),
       );
-      final material = (await tester.runAsync(
-        () => service.agent.consumeCredentialUse(session, request.id),
+      final claim = (await tester.runAsync(
+        () => service.agent.beginCredentialUseOperation(
+          session,
+          CredentialOperationInput.fromJson({
+            'protocolVersion': 2,
+            'command': 'run-use',
+            'requestId': request.id,
+            'operationId': 'op-nonzero-1',
+            'launch': request.toRequestInputJson()['launch'],
+          }),
+        ),
       ))!;
+      final material = claim.material!;
       final identity = CredentialProcessIdentity.capture(pid)!;
       addTearDown(identity.close);
       final started = DateTime.now().toUtc();
@@ -112,7 +122,11 @@ void main() {
       );
       await tester.pumpWidget(InformationApp(service: service, port: 0));
       await tester.pumpAndSettle();
-      final link = find.text('查看执行记录 →');
+      final allOps = find.text('查看全部操作 →');
+      await tester.ensureVisible(allOps);
+      await tester.tap(allOps);
+      await tester.pumpAndSettle();
+      final link = find.text('查看本次执行记录与清理 →');
       await tester.ensureVisible(link);
       await tester.tap(link);
       await tester.pumpAndSettle();
@@ -120,13 +134,15 @@ void main() {
       expect(find.text('7'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(PrototypeDialog),
+          of: find.byType(PrototypeDialog).last,
           matching: find.text('无需文件清理'),
         ),
         findsOneWidget,
       );
       expect(find.textContaining('synthetic-token'), findsNothing);
-      await tester.tap(find.text('返回审批'));
+      await tester.tap(find.text('返回').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('返回').last);
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());
     },
@@ -264,7 +280,7 @@ void main() {
       addTearDown(service.close);
       await tester.pumpWidget(InformationApp(service: service, port: 0));
       await tester.pumpAndSettle();
-      expect(find.text('允许这次启动'), findsOneWidget);
+      expect(find.text('批准期限内使用'), findsOneWidget);
       expect(find.text('文档站发布 Token'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('credential-use-allow')));
       await tester.pump();

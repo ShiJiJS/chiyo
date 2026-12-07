@@ -130,7 +130,7 @@ class _Fixture {
           {'alias': 'token', 'credentialId': credential.id, 'version': 1},
         ],
         'launch': {
-          'receiver': 'gh_token',
+          'receiver': 'program_env',
           'executable': Platform.resolvedExecutable,
           'argv': ['api', 'user'],
           'cwd': Directory.current.path,
@@ -834,7 +834,7 @@ void main() {
       );
       addTearDown(target.close);
       final restored = await target.backups.restoreFrom(path, key);
-      expect(restored.formatVersion, 17);
+      expect(restored.formatVersion, 27);
       expect(restored.fileDeliveryCount, 1);
       expect(restored.focusedFillCount, 2);
       expect(restored.credentialExecutionCount, 1);
@@ -1153,7 +1153,7 @@ void main() {
       await f.intent(interrupted, released: true);
       final (path, key) = await f.backup('mixed');
       final preview = await f.repo.backups.inspect(path, key);
-      expect(preview.formatVersion, 7);
+      expect(preview.formatVersion, 27);
       expect(preview.focusedFillCount, 2);
       expect(preview.credentialExecutionCount, 1);
       expect(preview.credentialUseHistoryCount, 3);

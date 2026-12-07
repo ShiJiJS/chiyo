@@ -138,7 +138,7 @@ Future<ReceiptFixture> fixture() async {
         {'alias': 'token', 'credentialId': c.id, 'version': c.version},
       ],
       'launch': {
-        'receiver': 'gh_token',
+        'receiver': 'program_env',
         'executable': Platform.resolvedExecutable,
         'argv': ['api', 'user', '--method', 'GET'],
         'cwd': Directory.current.path,

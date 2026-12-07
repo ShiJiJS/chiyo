@@ -40,21 +40,21 @@ void main() {
         ),
         (
           {
-            'AWS_SHARED_CREDENTIALS_FILE': {'file': 'token'},
-            'aws_shared_credentials_file': {'file': 'token'},
+            'CREDENTIAL_FILE': {'file': 'token'},
+            'credential_file': {'file': 'token'},
           },
           'invalid_env',
         ),
       ]) {
         final response = await h.client.execute({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Synthetic policy check',
           'credentials': [
             {'alias': 'token', 'credentialId': h.credential.id, 'version': 1},
           ],
           'launch': {
-            'receiver': 'aws_shared_credentials',
+            'receiver': 'program_file',
             'executable': h.executablePath,
             'argv': ['sts', 'get-caller-identity', '--region', 'us-east-1'],
             'cwd': Directory.current.path,
@@ -62,7 +62,7 @@ void main() {
           },
         });
         expect(response['errorCode'], scenario.$2);
-        expect(response['attemptConsumed'], isNot(true));
+        expect(response['operationClaimed'], isNot(true));
       }
       expect(h.service.owner.credentialUseRequests, isEmpty);
       expect(h.service.owner.credentialExecutions, isEmpty);
@@ -97,13 +97,21 @@ void main() {
       final request = await h.approve(
         argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
       );
-      material = await h.service.agent.consumeCredentialUse(
+      final claim = await h.service.agent.beginCredentialUseOperation(
         h.client.sessionSecret!,
-        request,
+        CredentialOperationInput.fromJson({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': request,
+          'operationId': 'hardlink-op',
+          'launch': h.launchPlan(
+            argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+          ),
+        }),
       );
+      material = claim.material!;
       final lease = ManagedCredentialFiles.reserve(material.materialLease!, [
         'credential.bin',
-        'aws-config',
       ]);
       await h.service.agent.registerCredentialMaterials(
         material.executionId,
@@ -115,7 +123,6 @@ void main() {
         'credential.bin',
         material.credentialMaterial.bytes,
       );
-      ManagedCredentialFiles.write(lease, 'aws-config', const []);
       final original = File('${lease.path}/credential.bin');
       final system = Platform.environment['SystemRoot']!;
       final ps = await Process.start(
@@ -171,8 +178,8 @@ void main() {
         'complete',
       );
       expect(
-        h.service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
+        h.service.owner.credentialExecutions.single.operationId,
+        'hardlink-op',
       );
     },
     skip: !Platform.isWindows,

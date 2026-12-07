@@ -69,6 +69,10 @@ void main() {
           '合成主机 · ${scenario.$1}',
           utf8.encode('${scenario.$3}\n'),
         );
+        final knownHosts = File(
+          '${fixture.root.path}/known_hosts-${exits.length}',
+        );
+        await knownHosts.writeAsString('${scenario.$3}\n');
         var credential = await service.owner.createFileCredential(
           name: '合成私钥 · ${scenario.$1}',
           publicPurpose: '隔离验收，不含真实账号',
@@ -86,39 +90,49 @@ void main() {
         );
         final item = service.owner.information.single;
         final field = FieldRef(item.id, item.fields.first.id);
+        final operationId = 'ssh-op-${exits.length}';
+        final launch = <String, Object?>{
+          'receiver': 'program_file',
+          'executable': ssh,
+          'cwd': fixture.root.path,
+          'argv': [
+            '-T',
+            '-F',
+            Platform.isWindows ? 'NUL' : '/dev/null',
+            '-o',
+            'BatchMode=yes',
+            '-o',
+            'StrictHostKeyChecking=yes',
+            '-o',
+            'UserKnownHostsFile=${knownHosts.path}',
+            '-i',
+            {'file': 'ssh_key'},
+            '-p',
+            port,
+            'fixture@127.0.0.1',
+            '/usr/bin/true',
+          ],
+          'env': <String, Object?>{},
+        };
         final request = await command({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': '${scenario.$1}：只连接本轮localhost测试服务，执行固定非交互命令。',
           'credentials': [
             {'alias': 'ssh_key', 'credentialId': credential.id, 'version': 1},
           ],
-          'launch': {
-            'receiver': 'ssh_identity',
-            'executable': ssh,
-            'cwd': fixture.root.path,
-            'argv': [
-              '-T',
-              '-o',
-              'BatchMode=yes',
-              '-i',
-              {'file': 'ssh_key'},
-              '-p',
-              port,
-              'fixture@127.0.0.1',
-              '/usr/bin/true',
-            ],
-            'env': <String, Object?>{},
-          },
+          'launch': launch,
           'readFields': [field.toJson()],
         });
         expect(request['status'], 'pending', reason: '${request['errorCode']}');
         final requestId = request['requestId'] as String;
         expect(
           (await command({
-            'protocolVersion': 1,
+            'protocolVersion': 2,
             'command': 'run-use',
             'requestId': requestId,
+            'operationId': operationId,
+            'launch': launch,
           }))['errorCode'],
           'request_pending',
         );
@@ -131,7 +145,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('ssh 的 -i 参数'), findsOneWidget);
+        expect(find.text('程序参数或环境变量中的文件路径'), findsOneWidget);
+        expect(find.text('{{file:ssh_key}}'), findsOneWidget);
         final approve = find.byKey(const ValueKey('credential-use-approve'));
         await tester.ensureVisible(approve);
         await tester.tap(approve);
@@ -161,9 +176,11 @@ void main() {
           'native.example.invalid',
         );
         final accepted = await command({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'run-use',
           'requestId': requestId,
+          'operationId': operationId,
+          'launch': launch,
         });
         expect(accepted['status'], 'accepted');
         final executionId = accepted['executionId'] as String;
@@ -207,14 +224,15 @@ void main() {
         expect(status['exitCode'], scenario.$4);
         expect(status['cleanupState'], 'complete');
         expect(jsonEncode(status).contains('info-managed-'), isFalse);
-        expect(
-          (await command({
-            'protocolVersion': 1,
-            'command': 'run-use',
-            'requestId': requestId,
-          }))['errorCode'],
-          'attempt_consumed',
-        );
+        final replay = await command({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': requestId,
+          'operationId': operationId,
+          'launch': launch,
+        });
+        expect(replay['duplicate'], isTrue);
+        expect(replay['executionId'], executionId);
         exits.add(status['exitCode'] as int);
         final receipt = service.owner.credentialExecutions.firstWhere(
           (e) => e.id == executionId,
@@ -243,9 +261,12 @@ void main() {
           isTrue,
         );
         expect(
-          reopened.owner.credentialUseRequests.every((r) => r.attemptConsumed),
+          reopened.owner.credentialUseRequests.every(
+            (r) => !r.attemptConsumed && r.protocolVersion == 2,
+          ),
           isTrue,
         );
+        expect(reopened.owner.credentialExecutions, hasLength(4));
         expect(reopened.owner.sshKnownHosts, isNotNull);
       } finally {
         await reopened.close();

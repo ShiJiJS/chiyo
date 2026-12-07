@@ -7,8 +7,6 @@ import 'package:info_remote/app_endpoint.dart';
 import 'package:info_remote/local_library_configuration.dart';
 import 'package:info_remote/owner_client.dart';
 import 'package:info_cli/credential_execution_host.dart';
-import 'package:info_cli/macos_bundled_tools.dart';
-import 'package:info_cli/windows_bundled_tools.dart';
 import 'package:info_core/agent_server.dart';
 import 'package:info_core/info_core.dart';
 import 'package:info_core/macos_desktop_control.dart';
@@ -169,11 +167,6 @@ class DesktopBootstrap extends ChangeNotifier {
         enableFocusedFill: Platform.isWindows || Platform.isMacOS,
         enableInformationFiles: Platform.isWindows || Platform.isMacOS,
         enableCredentialBatches: Platform.isWindows || Platform.isMacOS,
-        credentialTools: Platform.isWindows
-            ? WindowsBundledTools().read
-            : Platform.isMacOS
-            ? MacBundledTools().read
-            : null,
         modeInfo: () => (
           mode: 'local',
           approvalLocation: 'local-app',

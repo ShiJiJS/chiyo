@@ -1,6 +1,6 @@
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
-import 'credential_use_test.dart' show tokenRequest;
+import 'credential_use_test.dart' show tokenRequest, tokenOperation;
 
 void main() {
   test(
@@ -17,10 +17,10 @@ void main() {
         request.id,
         approveCredential: true,
       );
-      final first = await service.agent.consumeCredentialUse(
+      final first = (await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
-      );
+        tokenOperation(request),
+      )).material!;
       // A reusable grant owns several independent execution facts. The newer
       // terminal record must not hide an older preparing/running process group.
       await repository
@@ -71,7 +71,10 @@ void main() {
           request.id,
           approveCredential: true,
         );
-        final m = await service.agent.consumeCredentialUse(session, request.id);
+        final m = (await service.agent.beginCredentialUseOperation(
+          session,
+          tokenOperation(request, 'op-$state'),
+        )).material!;
         await service.agent.reportCredentialExecution(
           CredentialExecutionReport(
             executionId: m.executionId,
@@ -84,6 +87,7 @@ void main() {
           ),
         );
       }
+      service.agent.endSession(session);
       now = DateTime.utc(2026, 12, 1);
       final preview = await service.owner.previewAuditRetention(30);
       expect(preview.credentialRequests, 2);

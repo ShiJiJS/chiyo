@@ -56,7 +56,7 @@ void main() {
           {'alias': 'token', 'credentialId': c.id, 'version': 1},
         ],
         'launch': {
-          'receiver': 'gh_token',
+          'receiver': 'program_env',
           'executable': Platform.resolvedExecutable,
           'argv': ['api', 'user'],
           'cwd': Directory.current.path,
@@ -121,14 +121,14 @@ void main() {
       final request = await service.agent.requestCredentialUse(
         session,
         CredentialUseInput.fromJson({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': 'Verify resident endpoint',
           'credentials': [
             {'alias': 'token', 'credentialId': credential.id, 'version': 1},
           ],
           'launch': {
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': Platform.resolvedExecutable,
             'argv': ['api', 'user'],
             'cwd': Directory.current.path,
@@ -142,10 +142,17 @@ void main() {
         request.id,
         approveCredential: true,
       );
-      final material = await service.agent.consumeCredentialUse(
+      final claim = await service.agent.beginCredentialUseOperation(
         session,
-        request.id,
+        CredentialOperationInput.fromJson({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': request.id,
+          'operationId': 'bootstrap-op-1',
+          'launch': request.toRequestInputJson()['launch'],
+        }),
       );
+      final material = claim.material!;
       await service.agent.reportCredentialExecution(
         CredentialExecutionReport(
           executionId: material.executionId,
@@ -166,7 +173,7 @@ void main() {
         'executionId': material.executionId,
       });
       expect(status['executionState'], 'prepare_failed');
-      expect(status['attemptConsumed'], isTrue);
+      expect(status['operationClaimed'], isTrue);
       expect(status['outputAvailable'], isFalse);
       await bootstrap.runtime!.stop();
       expect(

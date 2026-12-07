@@ -79,22 +79,23 @@ Future<void> main() async {
       }
 
       await command({'command': 'session', 'chatLabel': 'Compiled CLI crash'});
+      final launch = {
+        'receiver': 'program_env',
+        'executable': Platform.resolvedExecutable,
+        'argv': ['api', 'user'],
+        'cwd': folder.path,
+        'env': {
+          'GH_TOKEN': {'secret': 'token'},
+        },
+      };
       final r = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': 'Controlled crash recovery',
         'credentials': [
           {'alias': 'token', 'credentialId': h.credential.id, 'version': 1},
         ],
-        'launch': {
-          'receiver': 'gh_token',
-          'executable': Platform.resolvedExecutable,
-          'argv': ['api', 'user'],
-          'cwd': folder.path,
-          'env': {
-            'GH_TOKEN': {'secret': 'token'},
-          },
-        },
+        'launch': launch,
       });
       expect(r['status'], 'pending');
       await h.service.owner.decideCredentialUse(
@@ -103,9 +104,11 @@ Future<void> main() async {
       );
       expect(
         (await command({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'run-use',
           'requestId': r['requestId'],
+          'operationId': 'crash-cli-op',
+          'launch': launch,
         }))['status'],
         'accepted',
       );
@@ -143,10 +146,7 @@ Future<void> main() async {
       expect(recovered.exitCode, isNull);
       expect(recovered.jobName, isNotNull);
       expect(CredentialProcessJob.isActive(recovered.jobName!), isTrue);
-      expect(
-        h.service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
-      );
+      expect(recovered.operationId, 'crash-cli-op');
       await release.writeAsString('release');
     },
     skip: !Platform.isWindows || compiled == null,

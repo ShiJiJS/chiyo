@@ -947,16 +947,7 @@ List<List<int>> _credentialOutputPatterns(
     try {
       final text = utf8.decode(bytes),
           lines = const LineSplitter().convert(text);
-      if (material.approvedPlan.receiver == 'aws_shared_credentials') {
-        for (final line in lines) {
-          final match = RegExp(
-            r'^\s*(aws_access_key_id|aws_secret_access_key|aws_session_token)\s*=\s*(.*?)\s*$',
-          ).firstMatch(line);
-          if (match != null && match[2]!.isNotEmpty) {
-            patterns.add(utf8.encode(match[2]!));
-          }
-        }
-      } else if (text.startsWith('-----BEGIN ') && lines.length <= 128) {
+      if (text.startsWith('-----BEGIN ') && lines.length <= 128) {
         for (final line in lines) {
           if (line.isNotEmpty && !line.startsWith('-----')) {
             patterns.add(utf8.encode(line));
@@ -1160,27 +1151,11 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
         deviceJournal = await store.begin(m);
       }
       final plan = m.approvedPlan;
-      final tokenReceiver = plan.receiver == 'gh_token';
-      final awsReceiver = plan.receiver == 'aws_shared_credentials';
-      final sshReceiver = plan.receiver == 'ssh_identity';
-      final programReceiver = plan.isProgramReceiver;
-      if (programReceiver) {
-        if (!allowProgram) {
-          throw const CredentialUseFailure('material_prepare_failed');
-        }
-        plan.validateProgramBindings(m.alias, m.credentialMaterial.form);
-        if (m.credentialMaterial.bytes.isEmpty) {
-          throw const CredentialUseFailure('material_prepare_failed');
-        }
+      if (!plan.isProgramReceiver || !allowProgram) {
+        throw const CredentialUseFailure('unsupported_receiver');
       }
-      final binding =
-          plan.env[tokenReceiver ? 'GH_TOKEN' : 'AWS_SHARED_CREDENTIALS_FILE'];
-      if (tokenReceiver &&
-          (m.credentialMaterial.form != CredentialForm.string ||
-              binding?.kind != LaunchValueKind.secret ||
-              binding?.value != m.alias ||
-              m.credentialMaterial.bytes.isEmpty ||
-              m.credentialMaterial.stringValue.isEmpty)) {
+      plan.validateProgramBindings(m.alias, m.credentialMaterial.form);
+      if (m.credentialMaterial.bytes.isEmpty) {
         throw const CredentialUseFailure('material_prepare_failed');
       }
       if (plan.requiresMaterialFiles) {
@@ -1188,52 +1163,12 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
           materialLease = ManagedCredentialFiles.create();
           await deviceJournal!.rememberLease(materialLease);
         }
-        if ((!awsReceiver && !sshReceiver && !programReceiver) ||
-            (!programReceiver &&
-                m.credentialMaterial.form != CredentialForm.file) ||
-            materialLease == null ||
-            materialLease.files.isNotEmpty) {
+        if (materialLease == null || materialLease.files.isNotEmpty) {
           throw const CredentialUseFailure('material_prepare_failed');
         }
-        if (awsReceiver &&
-            (binding?.kind != LaunchValueKind.file ||
-                binding?.value != m.alias ||
-                plan.env['AWS_CONFIG_FILE']?.kind !=
-                    LaunchValueKind.internalMaterial ||
-                plan.env['AWS_CONFIG_FILE']?.value != 'aws_config')) {
-          throw const CredentialUseFailure('material_prepare_failed');
-        }
-        if (awsReceiver) {
-          validateAwsSharedCredentialFile(m.credentialMaterial.bytes);
-        }
-        if (sshReceiver) {
-          final hosts = m.internalMaterials['ssh_known_hosts'];
-          if (plan.env.isNotEmpty ||
-              m.credentialMaterial.bytes.isEmpty ||
-              hosts == null ||
-              plan.sshTrustSnapshotId == null ||
-              plan.internalMaterialHashes['ssh_known_hosts'] !=
-                  'sha256:${sha256.convert(hosts)}' ||
-              plan.internalMaterialHashes['ssh_config'] !=
-                  'sha256:${sha256.convert(const <int>[])}' ||
-              plan.internalMaterialHashes['ssh_global_known_hosts'] !=
-                  'sha256:${sha256.convert(const <int>[])}') {
-            throw const CredentialUseFailure('material_prepare_failed');
-          }
-        }
-        materialLease = ManagedCredentialFiles.reserve(
-          materialLease,
-          awsReceiver
-              ? ['credential.bin', 'aws-config']
-              : programReceiver
-              ? ['credential.bin']
-              : [
-                  'credential.bin',
-                  'ssh-config',
-                  'known-hosts',
-                  'global-known-hosts',
-                ],
-        );
+        materialLease = ManagedCredentialFiles.reserve(materialLease, [
+          'credential.bin',
+        ]);
         await deviceJournal?.rememberLease(materialLease);
         final registration = await client._call(
           isDevice
@@ -1257,22 +1192,6 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
           'credential.bin',
           m.credentialMaterial.bytes,
         );
-        if (awsReceiver) {
-          ManagedCredentialFiles.write(materialLease, 'aws-config', const []);
-        }
-        if (sshReceiver) {
-          ManagedCredentialFiles.write(materialLease, 'ssh-config', const []);
-          ManagedCredentialFiles.write(
-            materialLease,
-            'known-hosts',
-            m.internalMaterials['ssh_known_hosts']!,
-          );
-          ManagedCredentialFiles.write(
-            materialLease,
-            'global-known-hosts',
-            const [],
-          );
-        }
       }
       folder = await Directory.systemTemp.createTemp('info-runtime-');
       journal = File('${folder.path}/journal.json');
@@ -1285,67 +1204,30 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
         flush: true,
       );
       final env = await _isolatedCredentialEnvironment(folder, plan.path);
-      if (tokenReceiver) {
-        env.addAll({
-          'GH_CONFIG_DIR': env['XDG_CONFIG_HOME']!,
-          'GH_HOST': 'github.com',
-          'GH_PROMPT_DISABLED': '1',
-          'GH_TOKEN': m.credentialMaterial.stringValue,
-        });
-      } else if (awsReceiver) {
-        env.addAll({
-          'AWS_SHARED_CREDENTIALS_FILE':
-              '${materialLease!.path}${Platform.pathSeparator}credential.bin',
-          'AWS_CONFIG_FILE':
-              '${materialLease.path}${Platform.pathSeparator}aws-config',
-          'AWS_EC2_METADATA_DISABLED': 'true',
-          'AWS_PAGER': '',
-          'AWS_CLI_AUTO_PROMPT': 'off',
-        });
-      }
       await _verifyCredentialExecutable(plan.executable, plan.cwd);
       String materialPath(String name) =>
           '${materialLease!.path}${Platform.pathSeparator}$name';
-      String hostsOption(String option, String file) =>
-          '$option="${materialPath(file).replaceAll('\\', '/')}"';
       String resolveArgument(LaunchValue value) => switch (value.kind) {
         LaunchValueKind.literal => value.value,
-        LaunchValueKind.file
-            when (sshReceiver || programReceiver) && value.value == m.alias =>
-          materialPath('credential.bin'),
-        LaunchValueKind.internalMaterial when sshReceiver =>
-          switch (value.value) {
-            'ssh_config' => materialPath('ssh-config'),
-            'ssh_user_hosts_option' => hostsOption(
-              'UserKnownHostsFile',
-              'known-hosts',
-            ),
-            'ssh_global_hosts_option' => hostsOption(
-              'GlobalKnownHostsFile',
-              'global-known-hosts',
-            ),
-            _ => throw const CredentialUseFailure('material_prepare_failed'),
-          },
+        LaunchValueKind.file when value.value == m.alias => materialPath(
+          'credential.bin',
+        ),
         _ => throw const CredentialUseFailure('material_prepare_failed'),
       };
       final argv = plan.argv.map(resolveArgument).toList();
-      final targetEnvironment = programReceiver
-          ? <String, String>{...env}
-          : env;
-      if (programReceiver) {
-        for (final entry in plan.env.entries) {
-          // Windows environment names are case-insensitive. Keep exactly the
-          // approved spelling/value, never two competing variants.
-          if (Platform.isWindows) {
-            targetEnvironment.removeWhere(
-              (key, _) => key.toLowerCase() == entry.key.toLowerCase(),
-            );
-          }
-          targetEnvironment[entry.key] =
-              entry.value.kind == LaunchValueKind.secret
-              ? m.credentialMaterial.stringValue
-              : resolveArgument(entry.value);
+      final targetEnvironment = <String, String>{...env};
+      for (final entry in plan.env.entries) {
+        // Windows environment names are case-insensitive. Keep exactly the
+        // approved spelling/value, never two competing variants.
+        if (Platform.isWindows) {
+          targetEnvironment.removeWhere(
+            (key, _) => key.toLowerCase() == entry.key.toLowerCase(),
+          );
         }
+        targetEnvironment[entry.key] =
+            entry.value.kind == LaunchValueKind.secret
+            ? m.credentialMaterial.stringValue
+            : resolveArgument(entry.value);
       }
       final targetStdin = plan.receiver == 'program_stdin'
           ? m.credentialMaterial.bytes
@@ -1359,7 +1241,7 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
               env,
               workerExecutable: client._runtimeWorkerExecutable,
               plannedJobName: m.jobName,
-              targetEnvironment: programReceiver ? targetEnvironment : null,
+              targetEnvironment: targetEnvironment,
               targetStdin: targetStdin,
               registerWorker: (workerPid) async {
                 final identity = CredentialProcessIdentity.capture(workerPid);

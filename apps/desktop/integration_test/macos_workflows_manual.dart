@@ -65,6 +65,8 @@ Future<void> main() async {
       '合成 localhost',
       utf8.encode('[127.0.0.1]:$port $host\n'),
     );
+    final knownHosts = File('${fixture.root.path}/known_hosts');
+    await knownHosts.writeAsString('[127.0.0.1]:$port $host\n');
     var credential = await owner.createFileCredential(
       name: 'Mac 合成 SSH 私钥',
       publicPurpose: '仅本机测试服务',
@@ -82,12 +84,18 @@ Future<void> main() async {
     );
     await client.execute({'command': 'session', 'chatLabel': 'Mac 普通应用原生验收'});
     Map<String, Object?> launch(String executable) => {
-      'receiver': 'ssh_identity',
+      'receiver': 'program_file',
       'executable': '/usr/bin/ssh',
       'argv': [
         '-T',
+        '-F',
+        '/dev/null',
         '-o',
         'BatchMode=yes',
+        '-o',
+        'StrictHostKeyChecking=yes',
+        '-o',
+        'UserKnownHostsFile=${knownHosts.path}',
         '-i',
         {'file': 'ssh_key'},
         '-p',

@@ -7,19 +7,26 @@ import 'support/file_approval_fixture.dart';
 
 void main() {
   test(
-    'desktop startup cleans registered terminal materials without restarting the consumed command',
+    'desktop startup cleans registered terminal materials without restarting the operation',
     () async {
-      final fixture = await fileApprovalFixture('aws_shared_credentials');
+      final fixture = await fileApprovalFixture();
       final service = fixture.$1;
       addTearDown(service.close);
       await service.owner.decideCredentialUse(
         fixture.$3.id,
         approveCredential: true,
       );
-      final material = await service.agent.consumeCredentialUse(
+      final claim = await service.agent.beginCredentialUseOperation(
         fixture.$2,
-        fixture.$3.id,
+        CredentialOperationInput.fromJson({
+          'protocolVersion': 2,
+          'command': 'run-use',
+          'requestId': fixture.$3.id,
+          'operationId': 'file-recovery-op-1',
+          'launch': fixture.$3.toRequestInputJson()['launch'],
+        }),
       );
+      final material = claim.material!;
       await service.agent.reportCredentialExecution(
         CredentialExecutionReport(
           executionId: material.executionId,
@@ -51,7 +58,7 @@ void main() {
       expect(service.owner.credentialExecutions.single.state, 'prepare_failed');
       expect(
         service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
+        isFalse,
       );
     },
     skip: !Platform.isWindows && !Platform.isMacOS,

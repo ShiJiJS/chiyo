@@ -109,7 +109,7 @@ void main() {
         ],
         'readFields': [for (final f in fields) f.toJson()],
         'launch': {
-          'receiver': 'gh_token',
+          'receiver': 'program_env',
           'executable': Platform.resolvedExecutable,
           'argv': ['repo', '--help'],
           'cwd': root.path,

@@ -404,7 +404,7 @@ class MixedLifecycle {
     'operationId': operation,
   };
   Map<String, dynamic> get launch => {
-    'receiver': 'aws_shared_credentials',
+    'receiver': 'program_file',
     'executable': executable.path,
     'argv': ['sts', 'get-caller-identity', '--region', 'us-east-1'],
     'cwd': root.path,

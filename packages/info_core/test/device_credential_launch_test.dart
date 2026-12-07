@@ -8,7 +8,7 @@ void main() {
     () {
       final windows = !Platform.isWindows;
       final launch = <String, dynamic>{
-        'receiver': 'gh_token',
+        'receiver': 'program_env',
         'executable': windows
             ? r'C:\device-not-server\gh.exe'
             : '/device-not-server/gh',
@@ -76,7 +76,7 @@ void main() {
       final root = await Directory.systemTemp.createTemp('device-plan-');
       addTearDown(() => root.delete(recursive: true));
       final input = {
-        'receiver': 'gh_token',
+        'receiver': 'program_env',
         'executable': '${root.path}/gh',
         'argv': ['api', 'user'],
         'cwd': root.path,
@@ -91,7 +91,7 @@ void main() {
         inspector: (path, receiver) async {
           probes++;
           expect(path, input['executable']);
-          expect(receiver, 'gh_token');
+          expect(receiver, 'program_env');
           return ExecutableIdentity(path, 10, 1, 'sha256:${'a' * 64}');
         },
       );
@@ -106,19 +106,6 @@ void main() {
       });
       expect(
         () => received.resolve(changed),
-        throwsA(isA<CredentialUseFailure>()),
-      );
-      final wrongProgram = DeviceCredentialLaunch.fromPrivateJson({
-        ...prepared.toPrivateJson(),
-        'executable': {
-          'path': '${root.path}/sh',
-          'byteLength': 10,
-          'modifiedMicros': 1,
-          'sha256': 'sha256:${'b' * 64}',
-        },
-      });
-      expect(
-        () => wrongProgram.resolve(plan),
         throwsA(isA<CredentialUseFailure>()),
       );
     },

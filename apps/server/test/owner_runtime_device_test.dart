@@ -67,7 +67,7 @@ void main() {
       });
       await client.openLifecycleSession('Synthetic runtime metadata');
       final launch = <String, dynamic>{
-        'receiver': 'aws_shared_credentials',
+        'receiver': 'program_file',
         'executable': executable.path,
         'cwd': work.path,
         'argv': [
@@ -83,6 +83,7 @@ void main() {
         },
       };
       final requested = await client.execute({
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': 'Synthetic runtime observation',
         'credentials': [
@@ -110,6 +111,7 @@ void main() {
         ),
       );
       final accepted = await client.execute({
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': id,
         'operationId': 'runtime-running',

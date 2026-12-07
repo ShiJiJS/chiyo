@@ -173,9 +173,7 @@ extension DeviceCredentialExecutionAgentAccess on AgentAccess {
       ),
       r.alias,
       null,
-      plan.receiver == 'ssh_identity'
-          ? {'ssh_known_hosts': _service._sshHostTrust!.bytes}
-          : const {},
+      const {},
       jobName,
     );
     return CredentialOperationClaim(
@@ -215,17 +213,9 @@ extension DeviceCredentialExecutionAgentAccess on AgentAccess {
     _service._requireSettledExecutionReceipt(id);
     final r = _service._useRequest(record.requestId);
     _service._requireReusableUseGrant(r, _service._credentialUseSessions[r.id]);
-    final names = switch (record.operationPlan!.receiver) {
-      'program_file' => {'credential.bin'},
-      'aws_shared_credentials' => {'credential.bin', 'aws-config'},
-      'ssh_identity' => {
-        'credential.bin',
-        'ssh-config',
-        'known-hosts',
-        'global-known-hosts',
-      },
-      _ => <String>{},
-    };
+    final names = record.operationPlan!.receiver == 'program_file'
+        ? {'credential.bin'}
+        : <String>{};
     if (record.state != 'preparing' ||
         proof.treeEnded ||
         names.isEmpty ||

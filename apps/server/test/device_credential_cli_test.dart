@@ -99,7 +99,7 @@ void main() {
           'ok',
         );
         final launch = <String, dynamic>{
-          'receiver': file ? 'aws_shared_credentials' : 'gh_token',
+          'receiver': file ? 'program_file' : 'program_env',
           'executable': executable.path,
           'argv': [
             file ? 'sts' : 'api',

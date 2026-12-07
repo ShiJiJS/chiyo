@@ -18,7 +18,11 @@ Future<void> main() async {
     repository: MemoryInformationRepository(),
     credentialExecutableInspector: (path, receiver) async => identity,
   );
-  final server = await AgentServer.start(service.agent, port: 0);
+  final server = await AgentServer.start(
+    service.agent,
+    port: 0,
+    enableReusableCredentialUse: true,
+  );
   var credential = await service.owner.createFileCredential(
     name: 'Synthetic fixture file',
     publicPurpose: 'Local receiver only',

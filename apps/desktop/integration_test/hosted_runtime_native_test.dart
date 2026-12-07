@@ -56,6 +56,8 @@ void main() {
         '合成localhost主机',
         utf8.encode('[127.0.0.1]:$port $host\n'),
       );
+      final knownHosts = File('${fixture.root.path}/known_hosts');
+      await knownHosts.writeAsString('[127.0.0.1]:$port $host\n');
       var credential = await service.owner.createFileCredential(
         name: '北辰测试 SSH 私钥',
         publicPurpose: '隔离原生验收',
@@ -77,31 +79,38 @@ void main() {
             service.owner.information.single.fields.first.id,
           );
       expect(item.fields.first.value, 'native.example.invalid');
+      Map<String, Object?> launchPlan(List<String> remote) => {
+        'receiver': 'program_file',
+        'executable': ssh,
+        'argv': [
+          '-T',
+          '-F',
+          Platform.isWindows ? 'NUL' : '/dev/null',
+          '-o',
+          'BatchMode=yes',
+          '-o',
+          'StrictHostKeyChecking=yes',
+          '-o',
+          'UserKnownHostsFile=${knownHosts.path}',
+          '-i',
+          {'file': 'ssh_key'},
+          '-p',
+          port,
+          'fixture@127.0.0.1',
+          ...remote,
+        ],
+        'cwd': fixture.root.path,
+        'env': <String, Object?>{},
+      };
       Future<String> approve(String purpose, List<String> remote) async {
         final requested = await command({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'request-use',
           'purpose': purpose,
           'credentials': [
             {'alias': 'ssh_key', 'credentialId': credential.id, 'version': 1},
           ],
-          'launch': {
-            'receiver': 'ssh_identity',
-            'executable': ssh,
-            'argv': [
-              '-T',
-              '-o',
-              'BatchMode=yes',
-              '-i',
-              {'file': 'ssh_key'},
-              '-p',
-              port,
-              'fixture@127.0.0.1',
-              ...remote,
-            ],
-            'cwd': fixture.root.path,
-            'env': <String, Object?>{},
-          },
+          'launch': launchPlan(remote),
           'readFields': [field.toJson()],
         });
         expect(requested['status'], 'pending');
@@ -138,15 +147,18 @@ void main() {
       );
       expect(shortRuns, inInclusiveRange(10, 60));
       for (var repetition = 0; repetition < shortRuns; repetition++) {
-        final repeated = await approve('重复核对合成服务器 $repetition', [
+        final repeatedRemote = [
           '/usr/bin/printf',
           '%s',
           'hosted-native-repeat',
-        ]);
+        ];
+        final repeated = await approve('重复核对合成服务器 $repetition', repeatedRemote);
         final accepted = await command({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'run-use',
           'requestId': repeated,
+          'operationId': 'hosted-repeat-$repetition',
+          'launch': launchPlan(repeatedRemote),
         });
         expect(accepted['status'], 'accepted');
         final id = accepted['executionId'] as String;
@@ -175,16 +187,16 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 30));
         }
       }
-      final first = await approve('核对测试服务器输出', [
-        '/usr/bin/printf',
-        '%s',
-        'hosted-native-ok',
-      ]);
-      final accepted = await command({
-        'protocolVersion': 1,
+      final firstRemote = ['/usr/bin/printf', '%s', 'hosted-native-ok'];
+      final first = await approve('核对测试服务器输出', firstRemote);
+      final firstRun = <String, Object?>{
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': first,
-      });
+        'operationId': 'hosted-first',
+        'launch': launchPlan(firstRemote),
+      };
+      final accepted = await command(firstRun);
       expect(accepted['status'], 'accepted');
       final executionId = accepted['executionId'] as String;
       final deadline = DateTime.now().add(const Duration(seconds: 20));
@@ -227,25 +239,23 @@ void main() {
         ]),
         'hosted-native-ok',
       );
-      expect(
-        (await command({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': first,
-        }))['errorCode'],
-        'attempt_consumed',
-      );
+      final replay = await command(firstRun);
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], executionId);
       await tester.tap(find.byKey(const ValueKey('nav-3')));
       await tester.pumpAndSettle();
       expect(find.byKey(ValueKey('history-document-$first')), findsOneWidget);
       expect(find.text('已成功 · 退出码 0'), findsWidgets);
       expect(find.text('北辰测试 SSH 私钥'), findsOneWidget);
 
-      final second = await approve('等待测试服务器任务结束', ['/bin/sleep', '6']);
+      final secondRemote = ['/bin/sleep', '6'];
+      final second = await approve('等待测试服务器任务结束', secondRemote);
       final running = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': second,
+        'operationId': 'hosted-second',
+        'launch': launchPlan(secondRemote),
       });
       expect(running['status'], 'accepted');
       final activeId = running['executionId'] as String;
@@ -290,9 +300,12 @@ void main() {
         expect(cleaned.cleanupState, 'complete');
         expect(await Directory(record.materialLease!.path).exists(), isFalse);
         expect(
-          reopened.owner.credentialUseRequests.every((r) => r.attemptConsumed),
+          reopened.owner.credentialUseRequests.every(
+            (r) => !r.attemptConsumed && r.protocolVersion == 2,
+          ),
           isTrue,
         );
+        expect(reopened.owner.credentialExecutions, hasLength(shortRuns + 2));
       } finally {
         await reopened.close();
         await repository.close();

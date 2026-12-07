@@ -61,6 +61,8 @@ Future<void> main(List<String> args) async {
         'Synthetic crash host',
         utf8.encode('[127.0.0.1]:${config['port']} $host\n'),
       );
+      final knownHosts = File('${fixture.root.path}/known_hosts');
+      await knownHosts.writeAsString('[127.0.0.1]:${config['port']} $host\n');
       var credential = await service.owner.createFileCredential(
         name: 'Synthetic crash key',
         publicPurpose: 'Isolated GUI process death',
@@ -84,30 +86,38 @@ Future<void> main(List<String> args) async {
         'command': 'session',
         'chatLabel': 'Synthetic GUI crash',
       });
+      final launch = <String, Object?>{
+        'receiver': 'program_file',
+        'executable': config['ssh'],
+        'argv': [
+          '-T',
+          '-F',
+          'NUL',
+          '-o',
+          'BatchMode=yes',
+          '-o',
+          'StrictHostKeyChecking=yes',
+          '-o',
+          'UserKnownHostsFile=${knownHosts.path}',
+          '-i',
+          {'file': 'ssh_key'},
+          '-p',
+          config['port'],
+          'fixture@127.0.0.1',
+          '/bin/sleep',
+          '15',
+        ],
+        'cwd': fixture.root.path,
+        'env': <String, Object?>{},
+      };
       final request = await client.execute({
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': 'Synthetic GUI crash recovery',
         'credentials': [
           {'alias': 'ssh_key', 'credentialId': credential.id, 'version': 1},
         ],
-        'launch': {
-          'receiver': 'ssh_identity',
-          'executable': config['ssh'],
-          'argv': [
-            '-T',
-            '-o',
-            'BatchMode=yes',
-            '-i',
-            {'file': 'ssh_key'},
-            '-p',
-            config['port'],
-            'fixture@127.0.0.1',
-            '/bin/sleep',
-            '15',
-          ],
-          'cwd': fixture.root.path,
-          'env': <String, Object?>{},
-        },
+        'launch': launch,
       });
       require(request['status'] == 'pending', 'request pending');
       await service.owner.decideCredentialUse(
@@ -115,8 +125,11 @@ Future<void> main(List<String> args) async {
         approveCredential: true,
       );
       final run = await client.execute({
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': request['requestId'],
+        'operationId': 'crash-probe-op-1',
+        'launch': launch,
       });
       require(run['status'] == 'accepted', 'accepted');
       final id = run['executionId'] as String;
@@ -229,7 +242,11 @@ Future<void> main(List<String> args) async {
         'material removed after job end',
       );
       require(
-        service.owner.credentialUseRequests.every((r) => r.attemptConsumed),
+        service.owner.credentialExecutions.length == 1 &&
+            record.operationId == 'crash-probe-op-1' &&
+            service.owner.credentialUseRequests.every(
+              (r) => !r.attemptConsumed && r.protocolVersion == 2,
+            ),
         'no replay',
       );
       await File('${root.path}/result.json').writeAsString(

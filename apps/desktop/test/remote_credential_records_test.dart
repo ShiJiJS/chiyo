@@ -129,7 +129,7 @@ void main() {
           {'alias': 'material', 'credentialId': credential.id, 'version': 1},
         ],
         'launch': {
-          'receiver': 'gh_token',
+          'receiver': 'program_env',
           'executable': Platform.isWindows
               ? r'C:\receiver\gh.exe'
               : '/receiver/gh',

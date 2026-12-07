@@ -33,11 +33,9 @@ void main() {
         await folder.delete();
       });
       final request = await h.approve();
-      final accepted = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await h.client.execute(
+        h.runInput(request, operationId: 'start-failure'),
+      );
       expect(accepted['status'], 'accepted');
       await h.client.drainCredentialExecutions();
       final status = await h.client.execute({
@@ -47,16 +45,13 @@ void main() {
       expect(status['executionState'], 'start_failed');
       expect(status['processStarted'], isFalse);
       expect(status['errorCode'], 'process_start_failed');
-      expect(status['attemptConsumed'], isTrue);
+      expect(status['operationClaimed'], isTrue);
       expect(status['exitCode'], isNull);
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await h.client.execute(
+        h.runInput(request, operationId: 'start-failure'),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionState'], 'start_failed');
       expect(starts, 1);
     },
   );
@@ -77,20 +72,33 @@ void main() {
               jsonDecode(await utf8.decoder.bind(http).join())
                   as Map<String, dynamic>;
           Map<String, Object?> result;
-          if (http.uri.path == '/credential-use/consume') {
-            final material = await h.service.agent.consumeCredentialUse(
+          if (http.uri.path == '/capabilities') {
+            result = {
+              'status': 'ok',
+              'protocolVersions': [1, 2],
+              'capabilities': ['credential-use-reuse.v1'],
+            };
+          } else if (http.uri.path == '/credential-use/operation/status') {
+            result = {'protocolVersion': 2, 'status': 'not_found'};
+          } else if (http.uri.path == '/credential-use/operation') {
+            final operation = Map<String, dynamic>.of(input)
+              ..remove('sessionSecret')
+              ..remove('supervisorPid')
+              ..remove('supervisorCreatedAt');
+            final claim = await h.service.agent.beginCredentialUseOperation(
               input['sessionSecret'] as String,
-              input['requestId'] as String,
+              CredentialOperationInput.fromJson(operation),
             );
             final json =
-                jsonDecode(jsonEncode(material.toPrivateJson()))
+                jsonDecode(jsonEncode(claim.toPrivateJson()))
                     as Map<String, dynamic>;
+            final material = json['material'] as Map<String, dynamic>;
             if (defect == 'empty') {
-              (json['credentialMaterial']
+              (material['credentialMaterial']
                       as Map<String, dynamic>)['bytesBase64'] =
                   '';
             } else {
-              (json['approvedPlan']
+              (material['approvedPlan']
                   as Map<String, dynamic>)['env'] = defect == 'missing'
                   ? <String, Object?>{}
                   : {
@@ -119,19 +127,21 @@ void main() {
           },
         );
         try {
-          expect(
-            (await client.execute({
-              'protocolVersion': 1,
-              'command': 'run-use',
-              'requestId': request,
-            }))['status'],
-            'accepted',
+          final response = await client.execute(
+            h.runInput(request, operationId: 'defect-$defect'),
           );
-          await client.drainCredentialExecutions();
-          final record = h.service.owner.credentialExecutions.last;
-          expect(record.state, 'prepare_failed');
-          expect(record.errorCode, 'material_prepare_failed');
-          expect(record.processStarted, isFalse);
+          if (defect == 'empty') {
+            expect(response['status'], 'accepted');
+            await client.drainCredentialExecutions();
+            final record = h.service.owner.credentialExecutions.last;
+            expect(record.state, 'prepare_failed');
+            expect(record.errorCode, 'material_prepare_failed');
+            expect(record.processStarted, isFalse);
+          } else {
+            expect(response['errorCode'], 'material_claim_failed');
+            expect(response['operationClaimed'], isTrue);
+            expect(response['retryable'], isFalse);
+          }
         } finally {
           client.close();
           await privateServer.close(force: true);
@@ -170,11 +180,9 @@ void main() {
       await image.setLastModified(stat.modified);
       expect((await image.stat()).size, stat.size);
       expect((await image.stat()).modified, stat.modified);
-      final accepted = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await h.client.execute(
+        h.runInput(request, operationId: 'exe-change'),
+      );
       expect(accepted['status'], 'accepted');
       await h.client.drainCredentialExecutions();
       final status = await h.client.execute({
@@ -185,14 +193,12 @@ void main() {
       expect(status['errorCode'], 'executable_changed');
       expect(status['processStarted'], isFalse);
       expect(spawned, isFalse);
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await h.client.execute(
+        h.runInput(request, operationId: 'exe-change'),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionState'], 'prepare_failed');
+      expect(spawned, isFalse);
     },
   );
   test(
@@ -206,13 +212,37 @@ void main() {
             jsonDecode(await utf8.decoder.bind(incoming).join())
                 as Map<String, dynamic>;
         try {
-          await h.service.agent.consumeCredentialUse(
+          if (incoming.uri.path == '/capabilities') {
+            incoming.response.headers.contentType = ContentType.json;
+            incoming.response.write(
+              jsonEncode({
+                'status': 'ok',
+                'protocolVersions': [1, 2],
+                'capabilities': ['credential-use-reuse.v1'],
+              }),
+            );
+            await incoming.response.close();
+            return;
+          }
+          if (incoming.uri.path == '/credential-use/operation/status') {
+            incoming.response.headers.contentType = ContentType.json;
+            incoming.response.write(
+              jsonEncode({'protocolVersion': 2, 'status': 'not_found'}),
+            );
+            await incoming.response.close();
+            return;
+          }
+          final operation = Map<String, dynamic>.of(body)
+            ..remove('sessionSecret')
+            ..remove('supervisorPid')
+            ..remove('supervisorCreatedAt');
+          await h.service.agent.beginCredentialUseOperation(
             body['sessionSecret'] as String,
-            body['requestId'] as String,
+            CredentialOperationInput.fromJson(operation),
           );
           (await incoming.response.detachSocket()).destroy();
         } on CredentialUseFailure catch (error) {
-          incoming.response.write(jsonEncode(error.toJson()));
+          incoming.response.write(jsonEncode(error.toJson(protocolVersion: 2)));
           await incoming.response.close();
         }
       });
@@ -226,22 +256,19 @@ void main() {
         await handling.cancel();
         await h.close();
       });
-      final result = await client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
-      expect(result['attemptConsumed'], isTrue);
-      expect(result['retryable'], isFalse);
-      expect(
-        h.service.owner.credentialUseRequests.single.attemptConsumed,
-        isTrue,
+      final result = await client.execute(
+        h.runInput(request, operationId: 'lost-op'),
       );
+      expect(result['operationClaimed'], isTrue);
+      expect(result['retryable'], isFalse);
       expect(h.service.owner.credentialExecutions, hasLength(1));
       expect(
         (await h.client.execute({
-          'command': 'status',
+          'protocolVersion': 2,
+          'command': 'operation-status',
           'requestId': request,
+          'operationId': 'lost-op',
+          'launch': h.launchPlan(),
         }))['executionId'],
         isNotNull,
       );
@@ -276,36 +303,25 @@ void main() {
       for (var i = 0; i < 16; i++) {
         final request = await h.approve();
         expect(
-          (await h.client.execute({
-            'protocolVersion': 1,
-            'command': 'run-use',
-            'requestId': request,
-          }))['status'],
+          (await h.client.execute(
+            h.runInput(request, operationId: 'slot-$i'),
+          ))['status'],
           'accepted',
         );
       }
       final pending = await h.approve();
-      final rejected = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': pending,
-      });
-      expect(rejected['errorCode'], 'execution_capacity');
-      expect(rejected['attemptConsumed'], isFalse);
-      expect(
-        h.service.owner.credentialUseRequests
-            .singleWhere((r) => r.id == pending)
-            .attemptConsumed,
-        isFalse,
+      final rejected = await h.client.execute(
+        h.runInput(pending, operationId: 'slot-16'),
       );
+      expect(rejected['errorCode'], 'execution_capacity');
+      expect(rejected['operationClaimed'], isFalse);
+      expect(h.service.owner.credentialExecutions, hasLength(16));
       gate.complete();
       await h.client.drainCredentialExecutions();
       expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': pending,
-        }))['status'],
+        (await h.client.execute(
+          h.runInput(pending, operationId: 'slot-16'),
+        ))['status'],
         'accepted',
       );
       await h.client.drainCredentialExecutions();
@@ -332,11 +348,9 @@ Future<void> main() async {
         await folder.delete(recursive: true);
       });
       final request = await h.approve(cwd: folder.path);
-      final accepted = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await h.client.execute(
+        h.runInput(request, operationId: 'output-op', cwd: folder.path),
+      );
       await h.client.drainCredentialExecutions();
       var cursor = 0, bytes = 0;
       while (true) {
@@ -413,11 +427,9 @@ Future<void> main() async {
         await folder.delete(recursive: true);
       });
       final request = await h.approve(cwd: folder.path);
-      final accepted = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await h.client.execute(
+        h.runInput(request, operationId: 'crash-op', cwd: folder.path),
+      );
       final deadline = DateTime.now().add(const Duration(seconds: 10));
       Future<void> waitFor(bool Function() ready) async {
         while (!ready()) {
@@ -451,14 +463,11 @@ Future<void> main() async {
       expect(status['executionState'], 'unknown');
       expect(status['processStarted'], isTrue);
       expect(status['exitCode'], isNull);
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await h.client.execute(
+        h.runInput(request, operationId: 'crash-op', cwd: folder.path),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionState'], 'unknown');
     },
     skip: !Platform.isWindows,
   );
@@ -495,11 +504,9 @@ Future<void> main() async {
         await folder.delete(recursive: true);
       });
       final request = await h.approve(cwd: folder.path);
-      final accepted = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await h.client.execute(
+        h.runInput(request, operationId: 'tree-op', cwd: folder.path),
+      );
       expect(accepted['status'], 'accepted');
       final deadline = DateTime.now().add(const Duration(seconds: 10));
       while (!await ready.exists()) {
@@ -547,7 +554,11 @@ Future<void> main() async {
               'sha256:${sha256.convert(await executable.readAsBytes())}',
             ),
       );
-      final server = await AgentServer.start(service.agent, port: 0);
+      final server = await AgentServer.start(
+        service.agent,
+        port: 0,
+        enableReusableCredentialUse: true,
+      );
       final client = AgentClient(
         server.port,
         credentialProcessStarter: (exe, argv, cwd, env) => Process.start(
@@ -584,22 +595,23 @@ Future<void> main() async {
         discoverable: true,
       );
       await client.execute({'command': 'session', 'chatLabel': 'Audit outage'});
+      final launch = {
+        'receiver': 'program_env',
+        'executable': executable.path,
+        'argv': ['api', 'user'],
+        'cwd': Directory.current.path,
+        'env': {
+          'GH_TOKEN': {'secret': 'token'},
+        },
+      };
       final request = await client.execute({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': 'Monitor despite audit outage',
         'credentials': [
           {'alias': 'token', 'credentialId': credential.id, 'version': 1},
         ],
-        'launch': {
-          'receiver': 'gh_token',
-          'executable': executable.path,
-          'argv': ['api', 'user'],
-          'cwd': Directory.current.path,
-          'env': {
-            'GH_TOKEN': {'secret': 'token'},
-          },
-        },
+        'launch': launch,
       });
       expect(request['status'], 'pending');
       await service.owner.decideCredentialUse(
@@ -607,9 +619,11 @@ Future<void> main() async {
         approveCredential: true,
       );
       final accepted = await client.execute({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': request['requestId'],
+        'operationId': 'audit-outage-op',
+        'launch': launch,
       });
       expect(accepted['status'], 'accepted');
       await repo.failureObserved.future.timeout(const Duration(seconds: 10));
@@ -653,7 +667,11 @@ Future<void> main() async {
               'sha256:${sha256.convert(await executable.readAsBytes())}',
             ),
       );
-      final server = await AgentServer.start(service.agent, port: 0);
+      final server = await AgentServer.start(
+        service.agent,
+        port: 0,
+        enableReusableCredentialUse: true,
+      );
       final client = AgentClient(
         server.port,
         credentialProcessStarter: (executable, argv, cwd, environment) =>
@@ -696,44 +714,44 @@ Future<void> main() async {
         }),
         {'status': 'ok'},
       );
+      final launch = {
+        'receiver': 'program_env',
+        'executable': executable.path,
+        'argv': ['api', 'user', '--method', 'GET'],
+        'cwd': Directory.current.path,
+        'env': {
+          'GH_TOKEN': {'secret': 'token'},
+        },
+      };
       final request = await client.execute({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': 'Verify isolated process',
         'credentials': [
           {'alias': 'token', 'credentialId': c.id, 'version': 1},
         ],
-        'launch': {
-          'receiver': 'gh_token',
-          'executable': executable.path,
-          'argv': ['api', 'user', '--method', 'GET'],
-          'cwd': Directory.current.path,
-          'env': {
-            'GH_TOKEN': {'secret': 'token'},
-          },
-        },
+        'launch': launch,
       });
       expect(request['status'], 'pending');
       final id = request['requestId'] as String;
       await service.owner.decideCredentialUse(id, approveCredential: true);
-      final accepted = await client.execute({
-        'protocolVersion': 1,
+      final runPayload = {
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': id,
-      });
+        'operationId': 'isolated-op',
+        'launch': launch,
+      };
+      final accepted = await client.execute(runPayload);
       expect(accepted['status'], 'accepted');
+      expect(accepted['operationClaimed'], isTrue);
       expect(accepted['processStarted'], isFalse);
       expect(jsonEncode(accepted), isNot(contains('synthetic-token')));
-      expect(
-        (await client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': id,
-        }))['errorCode'],
-        'attempt_consumed',
-      );
       final executionId = accepted['executionId'] as String;
       await client.drainCredentialExecutions();
+      final replay = await client.execute(runPayload);
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], executionId);
       final status = await client.execute({
         'command': 'execution-status',
         'executionId': executionId,

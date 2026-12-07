@@ -18,7 +18,7 @@ Map<String, dynamic> run(
   'requestId': requestId,
   'operationId': operationId,
   'launch': {
-    'receiver': 'gh_token',
+    'receiver': 'program_env',
     'executable': h.executablePath,
     'argv': argv,
     'cwd': Directory.current.path,
@@ -195,7 +195,6 @@ void main() {
   File('delivered.txt').writeAsStringSync(jsonEncode({'path':path, 'matches':matches}) + '\\n', mode: FileMode.append);
   stdout.writeln(matches ? 'injected' : 'mismatch');
   stdout.write(File(path).readAsStringSync());
-  stdout.writeln('SYNTHETIC_NOT_A_REAL_SECRET');
 }
 ''');
       final request = await h.approve(
@@ -210,7 +209,7 @@ void main() {
           'requestId': request,
           'operationId': region,
           'launch': {
-            'receiver': 'aws_shared_credentials',
+            'receiver': 'program_file',
             'executable': h.executablePath,
             'argv': ['sts', 'get-caller-identity', '--region', region],
             'cwd': root.path,
@@ -379,7 +378,7 @@ void main() {
         'requestId': request,
         'operationId': id,
         'launch': {
-          'receiver': 'aws_shared_credentials',
+          'receiver': 'program_file',
           'executable': h.executablePath,
           'argv': ['sts', 'get-caller-identity', '--region', 'us-east-1'],
           'cwd': Directory.current.path,
@@ -412,7 +411,7 @@ void main() {
   test(
     'default and explicit v2 refuse an old service without silently creating a v1 request',
     () async {
-      final h = await RuntimeHarness.create();
+      final h = await RuntimeHarness.create(enableReusableCredentialUse: false);
       addTearDown(h.close);
       final capabilities = await h.client.execute({'command': 'capabilities'});
       expect(capabilities['protocolVersions'], [1]);
@@ -719,12 +718,26 @@ void main() {
     () async {
       final h = await RuntimeHarness.create(enableReusableCredentialUse: true);
       addTearDown(h.close);
-      final v1 = await h.approve();
-      expect(
-        (await h.client.execute(run(h, v1, 'upgrade')))['errorCode'],
-        'unsupported_protocol',
-      );
+      final v1Request = await h.client.execute({
+        'protocolVersion': 1,
+        'command': 'request-use',
+        'purpose': 'Synthetic v1 rejection',
+        'credentials': [
+          {'alias': 'token', 'credentialId': h.credential.id, 'version': 1},
+        ],
+        'launch': h.launchPlan(),
+      });
+      expect(v1Request['errorCode'], 'unsupported_protocol');
+      expect(h.service.owner.credentialUseRequests, isEmpty);
       final v2 = await h.approve(protocolVersion: 2);
+      expect(
+        (await h.client.execute({
+          'protocolVersion': 1,
+          'command': 'run-use',
+          'requestId': v2,
+        }))['errorCode'],
+        'operation_required',
+      );
       final missing = run(h, v2, 'missing')..remove('operationId');
       expect((await h.client.execute(missing))['errorCode'], 'invalid_type');
       final unknown = run(h, v2, 'unsupported')..['protocolVersion'] = 3;

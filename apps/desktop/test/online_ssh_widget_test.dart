@@ -153,19 +153,35 @@ void main() {
         await ui.tap('host-confirm');
         await ui.until(() => find.text('已确认').evaluate().isNotEmpty);
         await ui.tap('host-close');
-        ui.phase = 'AI submits actual device SSH request';
+        ui.phase = 'AI submits actual device program_file SSH request';
         final work = await ui.resolve(
           () => Directory('${root.path}/device-work').create(),
         );
         final launch = <String, dynamic>{
-          'receiver': 'ssh_identity',
+          'receiver': 'program_file',
           'executable': '/usr/bin/ssh',
           'cwd': work.path,
-          'argv': ssh!.argv(),
+          'argv': [
+            '-T',
+            '-o',
+            'BatchMode=yes',
+            '-o',
+            'UserKnownHostsFile=${root.path}/synthetic-known_hosts',
+            '-o',
+            'StrictHostKeyChecking=yes',
+            '-i',
+            {'file': 'identity'},
+            '-p',
+            '${ssh!.port}',
+            'fixture@127.0.0.1',
+            '/usr/bin/printf',
+            'SYNTHETIC_SSH_OK',
+          ],
           'env': <String, Object?>{},
         };
         final requested = await ui.resolve(
           () => agent!.execute({
+            'protocolVersion': 2,
             'command': 'request-use',
             'purpose': 'Connect to synthetic SSH container',
             'credentials': [
@@ -200,14 +216,14 @@ void main() {
         final approvals = t
             .widget<ApprovalsPage>(find.byType(ApprovalsPage))
             .controller;
-        expect(approvals.detail!.credential!.supportsSessionValidity, true);
+        expect(approvals.detail!.credential!.supportsSessionValidity, false);
         expect(approvals.draft!.selected, isNotEmpty);
         await ui.tap('approval-credential-ttl');
-        await ui.until(() => find.text('不限时（限本聊天）').evaluate().isNotEmpty);
-        await t.runAsync(() => t.tap(find.text('不限时（限本聊天）').last));
+        await ui.until(() => find.text('4 小时').evaluate().isNotEmpty);
+        expect(find.text('不限时（限本聊天）'), findsNothing);
+        await t.runAsync(() => t.tap(find.text('4 小时').last));
         await t.pump();
-        await ui.until(() => approvals.draft!.credentialMinutes == null);
-        expect(approvals.draft!.credentialMinutes, isNull);
+        await ui.until(() => approvals.draft!.credentialMinutes == 240);
         await ui.tap('approval-approve');
         await ui.until(
           () => f!
@@ -218,25 +234,11 @@ void main() {
               .single
               .credentialApproved,
         );
+        final recordedFile = f!.runtime.service.owner.credentialUseRequests.single;
+        expect(recordedFile.credentialValidity, CredentialUseValidity.timed);
         expect(
-          f!
-              .runtime
-              .service
-              .owner
-              .credentialUseRequests
-              .single
-              .credentialValidity,
-          CredentialUseValidity.session,
-        );
-        expect(
-          f!
-              .runtime
-              .service
-              .owner
-              .credentialUseRequests
-              .single
-              .credentialExpiresAt,
-          isNull,
+          recordedFile.credentialExpiresAt!.difference(recordedFile.decidedAt!),
+          const Duration(hours: 4),
         );
         ui.phase = 'close App before actual credential use';
         await t.pumpWidget(const SizedBox.shrink());
@@ -244,6 +246,7 @@ void main() {
         source = null;
         final run = await ui.resolve(
           () => agent!.execute({
+            'protocolVersion': 2,
             'command': 'run-use',
             'requestId': id,
             'operationId': 'ui-ssh-once',
@@ -287,7 +290,7 @@ void main() {
           final release = File('${work.path}/token-release');
           await release.writeAsString('release');
           return <String, dynamic>{
-            'receiver': 'gh_token',
+            'receiver': 'program_env',
             'executable': program.path,
             'cwd': work.path,
             'argv': ['api', 'user', '${work.path}/token-counter', release.path],
@@ -316,6 +319,7 @@ void main() {
         );
         final tokenRequest = await ui.resolve(
           () => agent!.execute({
+            'protocolVersion': 2,
             'command': 'request-use',
             'purpose': 'Synthetic UI Token use',
             'credentials': [
@@ -385,6 +389,7 @@ void main() {
         ui.phase = 'actual Token use with App closed';
         final tokenRun = await ui.resolve(
           () => agent!.execute({
+            'protocolVersion': 2,
             'command': 'run-use',
             'requestId': tokenId,
             'operationId': 'ui-token-once',

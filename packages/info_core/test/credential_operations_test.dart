@@ -570,7 +570,7 @@ void main() {
       await expectLater(
         s.agent.beginCredentialUseOperation(
           session,
-          operation(r, 'receiver', receiver: 'aws_shared_credentials'),
+          operation(r, 'receiver', receiver: 'program_file'),
         ),
         failure('scope_not_approved'),
       );
@@ -594,19 +594,11 @@ void main() {
   );
 
   test(
-    'v1 grant cannot be upgraded by choosing the v2 operation endpoint',
+    'v1 request for program receiver is explicitly refused',
     () async {
-      final (s, session, r) = await tokenRequest();
-      addTearDown(s.close);
-      await s.owner.decideCredentialUse(r.id, approveCredential: true);
       await expectLater(
-        s.agent.beginCredentialUseOperation(session, operation(r, 'upgrade')),
+        tokenRequest(protocolVersion: 1),
         failure('unsupported_protocol'),
-      );
-      expect(s.owner.credentialExecutions, isEmpty);
-      expect(
-        (await s.agent.consumeCredentialUse(session, r.id)).executionId,
-        isNotEmpty,
       );
     },
   );

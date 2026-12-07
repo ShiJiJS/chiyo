@@ -55,8 +55,17 @@ void main() {
       await command({'command': 'session', 'chatLabel': '核对合成账号来源'});
       final item = service.owner.information.single;
       final field = FieldRef(item.id, item.fields.first.id);
+      final launch = <String, Object?>{
+        'receiver': 'program_env',
+        'executable': gh,
+        'argv': ['api', 'user', '--method', 'GET'],
+        'cwd': fixture.root.path,
+        'env': {
+          'GH_TOKEN': {'secret': 'github_token'},
+        },
+      };
       final request = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'request-use',
         'purpose': '只用本次非空合成 Token 请求 GitHub /user，预期401，不读取用户已有账号。',
         'credentials': [
@@ -66,15 +75,7 @@ void main() {
             'version': 1,
           },
         ],
-        'launch': {
-          'receiver': 'gh_token',
-          'executable': gh,
-          'argv': ['api', 'user', '--method', 'GET'],
-          'cwd': fixture.root.path,
-          'env': {
-            'GH_TOKEN': {'secret': 'github_token'},
-          },
-        },
+        'launch': launch,
         'readFields': [field.toJson()],
       });
       expect(
@@ -92,9 +93,11 @@ void main() {
       final id = request['requestId'] as String;
       expect(
         (await command({
-          'protocolVersion': 1,
+          'protocolVersion': 2,
           'command': 'run-use',
           'requestId': id,
+          'operationId': 'gh-op-1',
+          'launch': launch,
         }))['errorCode'],
         'request_pending',
       );
@@ -121,20 +124,23 @@ void main() {
         'native.example.invalid',
       );
       final accepted = await command({
-        'protocolVersion': 1,
+        'protocolVersion': 2,
         'command': 'run-use',
         'requestId': id,
+        'operationId': 'gh-op-1',
+        'launch': launch,
       });
       expect(accepted['status'], 'accepted');
       final executionId = accepted['executionId'] as String;
-      expect(
-        (await command({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': id,
-        }))['errorCode'],
-        'attempt_consumed',
-      );
+      final replay = await command({
+        'protocolVersion': 2,
+        'command': 'run-use',
+        'requestId': id,
+        'operationId': 'gh-op-1',
+        'launch': launch,
+      });
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], executionId);
       final deadline = DateTime.now().add(const Duration(seconds: 30));
       late Map<String, dynamic> status;
       while (true) {
@@ -188,9 +194,11 @@ void main() {
       try {
         expect(restored.owner.credentialExecutions.single.state, 'exited');
         expect(restored.owner.credentialExecutions.single.exitCode, 1);
+        expect(restored.owner.credentialExecutions.single.operationId, 'gh-op-1');
+        expect(restored.owner.credentialUseRequests.single.protocolVersion, 2);
         expect(
           restored.owner.credentialUseRequests.single.attemptConsumed,
-          isTrue,
+          isFalse,
         );
         expect(
           jsonEncode(

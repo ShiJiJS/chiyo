@@ -234,17 +234,6 @@ def main():
             shutil.copy2(ROOT / package / "pubspec.lock", provenance / (package.replace("/", "-") + "-pubspec.lock"))
         shutil.copy2(dependencies["sqlite3"] / "lib/src/hook/asset_hashes.dart",
                      provenance / "sqlite3-native-asset-hashes.dart")
-        tools_root = app / "Contents/Resources/ThirdParty"
-        tools_manifest = json.loads((tools_root / "manifest.json").read_text())
-        locked_tools = json.loads((ROOT / "third_party/macos-tools.json").read_text())
-        if {key: tools_manifest[key] for key in locked_tools} != locked_tools:
-            raise RuntimeError("Bundled tools differ from the source lock")
-        # The inner manifest describes the complete original publisher payload,
-        # including notices, modes and internal symlinks. Do not trust entry hashes alone.
-        if inventory(tools_root) != tools_manifest["files"]:
-            raise RuntimeError("Bundled tool dependency tree differs")
-        shutil.copy2(tools_root / "manifest.json", provenance / "macos-tools.json")
-        shutil.copytree(tools_root / "notices", notices / "macos-tools")
         # A sandboxed app cannot read its enclosing delivery directory. Keep a
         # same-source integration payload inside its signed resources.
         embedded = app / "Contents/Resources/AgentIntegration"
@@ -354,7 +343,6 @@ def main():
             "dart": capture([str(SDK / "bin/cache/dart-sdk/bin/dart"), "--version"]),
             "sqlcipher": {"desktopSha256": digest(cipher), "desktopCipherVersion": cipher_version(cipher)},
             "appEntitlements": entitlements, "workerEntitlements": worker_entitlements,
-            "credentialTools": tools_manifest["tools"],
             "machO": architecture, "files": inventory(payload),
         }
         if focus is not None:

@@ -263,7 +263,7 @@ void main() {
                 },
               ],
               'launch': {
-                'receiver': 'gh_token',
+                'receiver': 'program_env',
                 'executable': Platform.resolvedExecutable,
                 'argv': ['repo', 'view', 'northstar/docs'],
                 'cwd': Directory.current.path,

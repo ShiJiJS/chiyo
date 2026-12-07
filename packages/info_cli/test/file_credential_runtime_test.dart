@@ -87,11 +87,13 @@ void main() {
       final request = await h.approve(
         argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
       );
-      final run = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final run = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'locked-file',
+          argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+        ),
+      );
       await h.client.drainCredentialExecutions();
       Future<Map<String, dynamic>> status() => h.client.execute({
         'command': 'execution-status',
@@ -128,28 +130,28 @@ void main() {
       );
       expect((await status())['exitCode'], 7);
       expect(await File(materialPath).exists(), isFalse);
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'locked-file',
+          argv: ['sts', 'get-caller-identity', '--region', 'us-east-1'],
+        ),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], run['executionId']);
     },
     skip: !Platform.isWindows,
   );
   test(
-    'approved AWS file use privately prepares exact material, runs a real receiver and cleans files after exit',
+    'approved program_file use privately prepares exact material, runs a real receiver and cleans files after exit',
     () async {
-      late String materialPath, configPath;
+      late String materialPath;
       final h = await RuntimeHarness.create(
         fileBytes: utf8.encode(
           '[default]\naws_access_key_id = TEST_ACCESS_ONLY\naws_secret_access_key = SYNTHETIC_NOT_A_REAL_SECRET\n',
         ),
         starter: (exe, argv, cwd, env) async {
           materialPath = env['AWS_SHARED_CREDENTIALS_FILE']!;
-          configPath = env['AWS_CONFIG_FILE']!;
           return Process.start(
             exe,
             [
@@ -176,11 +178,22 @@ void main() {
           'us-east-1',
         ],
       );
-      final accepted = await h.client.execute({
-        'protocolVersion': 1,
-        'command': 'run-use',
-        'requestId': request,
-      });
+      final accepted = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'file-use',
+          argv: [
+            'ssm',
+            'put-parameter',
+            '--name',
+            '/test/value',
+            '--value',
+            '{{file:token}}',
+            '--region',
+            'us-east-1',
+          ],
+        ),
+      );
       expect(accepted['status'], 'accepted');
       await h.client.drainCredentialExecutions();
       final status = await h.client.execute({
@@ -204,23 +217,31 @@ void main() {
           .toList();
       expect(jsonDecode(utf8.decode(raw)), {
         'materialMatches': true,
-        'configEmpty': true,
         'privateAcl': true,
         'literalPreserved': true,
         'otherAuthAbsent': true,
       });
       expect(await File(materialPath).exists(), isFalse);
-      expect(await File(configPath).exists(), isFalse);
       expect(await File(materialPath).parent.exists(), isFalse);
       expect(jsonEncode(status), isNot(contains(materialPath)));
-      expect(
-        (await h.client.execute({
-          'protocolVersion': 1,
-          'command': 'run-use',
-          'requestId': request,
-        }))['errorCode'],
-        'attempt_consumed',
+      final replay = await h.client.execute(
+        h.runInput(
+          request,
+          operationId: 'file-use',
+          argv: [
+            'ssm',
+            'put-parameter',
+            '--name',
+            '/test/value',
+            '--value',
+            '{{file:token}}',
+            '--region',
+            'us-east-1',
+          ],
+        ),
       );
+      expect(replay['duplicate'], isTrue);
+      expect(replay['executionId'], accepted['executionId']);
     },
     skip: !Platform.isWindows,
   );

@@ -28,29 +28,6 @@ typedef CredentialExecutionHandler =
       Map<String, dynamic> input,
     );
 
-/// Public location hints only. These do not grant access or start a program.
-class CredentialToolLocation {
-  const CredentialToolLocation({
-    required this.receiver,
-    required this.source,
-    required this.available,
-    this.version,
-    this.executable,
-    this.unavailableReason,
-  });
-  final String receiver, source;
-  final bool available;
-  final String? version, executable, unavailableReason;
-  Map<String, Object?> toJson() => {
-    'receiver': receiver,
-    'source': source,
-    'available': available,
-    'version': ?version,
-    'executable': ?executable,
-    'unavailableReason': ?unavailableReason,
-  };
-}
-
 /// Agent-only command processing shared by local and authenticated remote
 /// transports. Callers must enforce their own origin, identity and body limits.
 /// It receives no OwnerAccess, so cannot approve or manage information.
@@ -75,7 +52,6 @@ class AgentServer extends AgentProtocol {
     bool focused,
     bool files,
     bool batches,
-    Future<List<CredentialToolLocation>> Function()? credentialTools,
     this._connectionToken,
     this._libraryId, {
     this.upstreamHandler,
@@ -90,7 +66,6 @@ class AgentServer extends AgentProtocol {
          enableCredentialBatches: batches,
          credentialBatchDeviceId:
              _connectionToken?.split('.').first ?? 'local-device-0000000000',
-         credentialTools: credentialTools,
        ) {
     _server.listen(_handle);
   }
@@ -108,7 +83,6 @@ class AgentServer extends AgentProtocol {
     bool enableFocusedFill = false,
     bool enableInformationFiles = false,
     bool enableCredentialBatches = false,
-    Future<List<CredentialToolLocation>> Function()? credentialTools,
     String? connectionToken,
     String? libraryId,
     AgentUpstreamHandler? upstreamHandler,
@@ -132,7 +106,6 @@ class AgentServer extends AgentProtocol {
       enableFocusedFill,
       enableInformationFiles,
       enableCredentialBatches,
-      credentialTools,
       connectionToken,
       libraryId,
       upstreamHandler: upstreamHandler,
@@ -384,8 +357,6 @@ class AgentServer extends AgentProtocol {
         ...remote,
         'protocolVersions': mergedVersions,
         'capabilities': mergedCaps,
-        if (local.containsKey('credentialTools'))
-          'credentialTools': local['credentialTools'],
       };
     }
     if (!AgentProtocol.handlesPath(path) &&
@@ -416,12 +387,9 @@ class AgentProtocol {
     this.enableInformationFiles = false,
     this.enableCredentialBatches = false,
     this.credentialBatchDeviceId = 'local-device-0000000000',
-    Future<List<CredentialToolLocation>> Function()? credentialTools,
-  }) : _credentialExecutionHandler = credentialExecutionHandler,
-       _credentialTools = credentialTools;
+  }) : _credentialExecutionHandler = credentialExecutionHandler;
   final AgentAccess _agent;
   final CredentialExecutionHandler? _credentialExecutionHandler;
-  final Future<List<CredentialToolLocation>> Function()? _credentialTools;
 
   /// Enable only after the caller's storage and executor support v2 semantics.
   final bool enableReusableCredentialUse;
@@ -596,7 +564,6 @@ class AgentProtocol {
         return {'protocolVersion': 1, 'status': 'ok'};
       case '/capabilities':
         if (body.isNotEmpty) throw const CredentialUseFailure('unknown_field');
-        final tools = await _credentialTools?.call();
         return {
           'protocolVersion': 1,
           'status': 'ok',
@@ -626,13 +593,10 @@ class AgentProtocol {
             if (enableReusableCredentialUse) 'credential-reveal.v1',
             if (enableReusableCredentialUse) 'credential-reveal-operations.v1',
             if (enableReusableCredentialUse) 'credential-account.v1',
-            if (enableReusableCredentialUse)
-              'credential-ssh-session-validity.v1',
             if (_focusedFillEnabled) 'credential-focused-fill.v1',
             if (_focusedFillEnabled && _agent.focusedFillDiscoveryAvailable)
               'credential-focused-target.v1',
             if (_informationFilesEnabled) 'information-attachments.v1',
-            if (tools != null) 'credential-tools.v1',
             if (_agent.informationTemplatesAvailable)
               'information-template-discovery.v1',
             if (_agent.informationTemplatesAvailable)
@@ -649,15 +613,6 @@ class AgentProtocol {
             if (_agent.informationImportFilesAvailable)
               'information-file-update.v1',
           ],
-          if (enableReusableCredentialUse)
-            'sshGrantValidity': {
-              'receiver': 'ssh_identity',
-              'options': ['timed', 'session'],
-              'description':
-                  'The user chooses the lifetime during approval. Session validity has no fixed deadline and remains bound to the original live chat, credential version and receiver. Revocation stops future use; completed remote operations are not rolled back.',
-            },
-          if (tools != null)
-            'credentialTools': tools.map((tool) => tool.toJson()).toList(),
           'directoryDiscovery': {
             'command': 'directory-list',
             'example': {'command': 'directory-list'},

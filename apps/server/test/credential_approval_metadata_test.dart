@@ -8,8 +8,8 @@ void main() {
     () {
       final now = DateTime.utc(2026, 11, 8);
       final receiver = WorkspaceCredentialReceiver(
-        id: 'gh_token',
-        label: 'GitHub CLI',
+        id: 'program_env',
+        label: '程序环境变量',
         executable: '/device/gh',
         workingDirectory: '/device/work',
         arguments: ['api', 'user'],

@@ -18,17 +18,7 @@ extension CredentialMaterialAgentAccess on AgentAccess {
         ? null
         : (old.operationPlan ?? _service._useRequest(old.requestId).plan)
               .receiver;
-    final names = switch (receiver) {
-      'program_file' => {'credential.bin'},
-      'aws_shared_credentials' => {'credential.bin', 'aws-config'},
-      'ssh_identity' => {
-        'credential.bin',
-        'ssh-config',
-        'known-hosts',
-        'global-known-hosts',
-      },
-      _ => <String>{},
-    };
+    final names = receiver == 'program_file' ? {'credential.bin'} : <String>{};
     if (old == null ||
         old.state != 'preparing' ||
         registered == null ||
