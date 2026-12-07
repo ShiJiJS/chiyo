@@ -85,12 +85,12 @@ void main(List<String> args) {
     jsonEncode({
       'tokenMatches': Platform.environment['GH_TOKEN'] == 'synthetic-token',
       'argsMatch': args.join('|') == 'api|user|--method|GET',
-      'sessionAbsent': Platform.environment.keys.every(
-        (k) =>
-            !k.contains('INFO_') &&
-            !k.contains('CODEX') &&
-            !k.contains('GITHUB_TOKEN'),
-      ),
+      'sessionAbsent': Platform.environment.keys.every((k) {
+        final lower = k.toLowerCase();
+        return !lower.startsWith('chiyo_') &&
+            !lower.startsWith('info_') &&
+            !lower.startsWith('agent_info_');
+      }),
     }),
   );
 }

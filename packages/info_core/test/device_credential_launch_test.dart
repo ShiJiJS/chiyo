@@ -110,4 +110,43 @@ void main() {
       );
     },
   );
+
+  test(
+    'ExecutableIdentity.fromPreparedJson accepts path-only and legacy 4-field snapshots while rejecting corrupted digests',
+    () {
+      final pathOnly = ExecutableIdentity.fromPreparedJson({
+        'path': '/usr/bin/gh',
+      });
+      expect(pathOnly.path, '/usr/bin/gh');
+      expect(pathOnly.byteLength, isNull);
+      expect(pathOnly.modifiedMicros, isNull);
+      expect(pathOnly.sha256, isNull);
+      expect(pathOnly.toJson(), {'path': '/usr/bin/gh'});
+
+      final legacy = ExecutableIdentity.fromPreparedJson({
+        'path': '/usr/bin/gh',
+        'byteLength': 123,
+        'modifiedMicros': 456,
+        'sha256': 'sha256:${'a' * 64}',
+      });
+      expect(legacy.byteLength, 123);
+      expect(legacy.modifiedMicros, 456);
+      expect(legacy.sha256, 'sha256:${'a' * 64}');
+
+      expect(
+        () => ExecutableIdentity.fromPreparedJson({
+          'path': '/usr/bin/gh',
+          'sha256': 'invalid-digest',
+        }),
+        throwsA(isA<CredentialUseFailure>()),
+      );
+      expect(
+        () => ExecutableIdentity.fromPreparedJson({
+          'path': '/usr/bin/gh',
+          'byteLength': 0,
+        }),
+        throwsA(isA<CredentialUseFailure>()),
+      );
+    },
+  );
 }

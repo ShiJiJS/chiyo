@@ -866,16 +866,114 @@ Future<Map<String, String>> _isolatedCredentialEnvironment(
   return environment;
 }
 
+bool _isStrippedChiyoEnvironmentKey(String lowerKey) =>
+    lowerKey.startsWith('chiyo_') ||
+    lowerKey.startsWith('info_') ||
+    lowerKey.startsWith('agent_info_');
+
+String? _lookupCredentialEnvCaseInsensitive(
+  Map<String, String> env,
+  String key,
+) {
+  final target = key.toLowerCase();
+  for (final entry in env.entries) {
+    if (entry.key.toLowerCase() == target) return entry.value;
+  }
+  return null;
+}
+
+/// Builds the target child process environment by preserving standard user and
+/// system runtime variables (PATH, HOME/USERPROFILE, APPDATA/LOCALAPPDATA,
+/// HTTP_PROXY/HTTPS_PROXY/NO_PROXY/ALL_PROXY, etc.) while stripping Chiyo
+/// internal runtime variables (CHIYO_*, INFO_*, AGENT_INFO_*).
+Map<String, String> buildCredentialTargetEnvironment({
+  Map<String, String>? baseEnvironment,
+  bool? isWindows,
+  String? fallbackTempPath,
+}) {
+  final source = baseEnvironment ?? Platform.environment;
+  final windows = isWindows ?? Platform.isWindows;
+  final tempPath = fallbackTempPath ?? Directory.systemTemp.path;
+  final result = <String, String>{};
+  final seenLower = <String>{};
+
+  for (final entry in source.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (key.isEmpty ||
+        key.contains('=') ||
+        key.contains('\u0000') ||
+        value.contains('\u0000')) {
+      continue;
+    }
+    final lower = key.toLowerCase();
+    if (_isStrippedChiyoEnvironmentKey(lower)) continue;
+    if (windows && !seenLower.add(lower)) continue;
+    result[key] = value;
+    seenLower.add(lower);
+  }
+
+  if (windows) {
+    final system =
+        _lookupCredentialEnvCaseInsensitive(result, 'SystemRoot') ??
+        _lookupCredentialEnvCaseInsensitive(source, 'SystemRoot');
+    if (system != null && system.isNotEmpty) {
+      result.removeWhere((k, _) => k.toLowerCase() == 'systemroot');
+      result['SystemRoot'] = system;
+      seenLower.add('systemroot');
+    }
+    final windir = _lookupCredentialEnvCaseInsensitive(result, 'WINDIR');
+    if (windir != null && windir.isNotEmpty) {
+      result.removeWhere((k, _) => k.toLowerCase() == 'windir');
+      result['WINDIR'] = windir;
+      seenLower.add('windir');
+    } else if (system != null && system.isNotEmpty) {
+      result.removeWhere((k, _) => k.toLowerCase() == 'windir');
+      result['WINDIR'] = system;
+      seenLower.add('windir');
+    }
+    if ((!seenLower.contains('path') ||
+            (_lookupCredentialEnvCaseInsensitive(result, 'PATH')?.isEmpty ??
+                true)) &&
+        system != null &&
+        system.isNotEmpty) {
+      result.removeWhere((k, _) => k.toLowerCase() == 'path');
+      result['PATH'] = '$system\\System32';
+      seenLower.add('path');
+    }
+    if (!seenLower.contains('temp') ||
+        (_lookupCredentialEnvCaseInsensitive(result, 'TEMP')?.isEmpty ??
+            true)) {
+      result.removeWhere((k, _) => k.toLowerCase() == 'temp');
+      result['TEMP'] = tempPath;
+      seenLower.add('temp');
+    }
+    if (!seenLower.contains('tmp') ||
+        (_lookupCredentialEnvCaseInsensitive(result, 'TMP')?.isEmpty ?? true)) {
+      result.removeWhere((k, _) => k.toLowerCase() == 'tmp');
+      result['TMP'] = tempPath;
+      seenLower.add('tmp');
+    }
+  } else {
+    final path = result['PATH'];
+    if (path == null || path.isEmpty) {
+      result['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin';
+    }
+    final tmpdir = result['TMPDIR'];
+    if (tmpdir == null || tmpdir.isEmpty) {
+      result['TMPDIR'] = tempPath;
+    }
+  }
+  return result;
+}
+
 Future<void> _verifyCredentialExecutable(
   ExecutableIdentity approved,
   String cwd,
 ) async {
-  final file = File(approved.path), stat = await File(approved.path).stat();
-  if (stat.type != FileSystemEntityType.file ||
-      stat.size != approved.byteLength ||
-      stat.modified.microsecondsSinceEpoch != approved.modifiedMicros ||
-      'sha256:${sha256.convert(await file.readAsBytes())}' != approved.sha256) {
-    throw const CredentialUseFailure('executable_changed');
+  final stat = await File(approved.path).stat();
+  if (stat.type != FileSystemEntityType.file) {
+    throw const CredentialUseFailure('material_prepare_failed');
   }
   if (!await Directory(cwd).exists()) {
     throw const CredentialUseFailure('material_prepare_failed');
@@ -1215,7 +1313,7 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
         _ => throw const CredentialUseFailure('material_prepare_failed'),
       };
       final argv = plan.argv.map(resolveArgument).toList();
-      final targetEnvironment = <String, String>{...env};
+      final targetEnvironment = buildCredentialTargetEnvironment();
       for (final entry in plan.env.entries) {
         // Windows environment names are case-insensitive. Keep exactly the
         // approved spelling/value, never two competing variants.

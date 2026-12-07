@@ -346,41 +346,45 @@ typedef CredentialExecutableInspector =
 
 class ExecutableIdentity {
   const ExecutableIdentity(
-    this.path,
+    this.path, [
     this.byteLength,
     this.modifiedMicros,
     this.sha256,
-  );
-  final String path, sha256;
-  final int byteLength, modifiedMicros;
+  ]);
+  final String path;
+  final int? byteLength, modifiedMicros;
+  final String? sha256;
   Map<String, Object?> toJson() => {
     'path': path,
-    'byteLength': byteLength,
-    'modifiedMicros': modifiedMicros,
-    'sha256': sha256,
+    if (byteLength != null) 'byteLength': byteLength,
+    if (modifiedMicros != null) 'modifiedMicros': modifiedMicros,
+    if (sha256 != null) 'sha256': sha256,
   };
   factory ExecutableIdentity.fromJson(Map<String, dynamic> j) =>
       ExecutableIdentity(
         j['path'] as String,
-        j['byteLength'] as int,
-        j['modifiedMicros'] as int,
-        j['sha256'] as String,
+        j['byteLength'] as int?,
+        j['modifiedMicros'] as int?,
+        j['sha256'] as String?,
       );
   factory ExecutableIdentity.fromPreparedJson(Map<String, dynamic> json) {
-    _useShape(json, {'path', 'byteLength', 'modifiedMicros', 'sha256'});
+    _useShape(json, {'path'}, {'byteLength', 'modifiedMicros', 'sha256'});
     final path = _useText(
       json['path'],
       'launch.executable',
       max: 4096,
       empty: false,
     );
+    final byteLength = json['byteLength'];
+    final modifiedMicros = json['modifiedMicros'];
+    final digest = json['sha256'];
     if (!(path.startsWith('/') || RegExp(r'^[A-Za-z]:[/\\]').hasMatch(path)) ||
-        json['byteLength'] is! int ||
-        (json['byteLength'] as int) <= 0 ||
-        json['modifiedMicros'] is! int ||
-        (json['modifiedMicros'] as int) < 0 ||
-        json['sha256'] is! String ||
-        !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(json['sha256'] as String)) {
+        (byteLength != null && (byteLength is! int || byteLength <= 0)) ||
+        (modifiedMicros != null &&
+            (modifiedMicros is! int || modifiedMicros < 0)) ||
+        (digest != null &&
+            (digest is! String ||
+                !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(digest)))) {
       throw const CredentialUseFailure('invalid_plan');
     }
     return ExecutableIdentity.fromJson(json);
@@ -404,12 +408,7 @@ Future<ExecutableIdentity> inspectCredentialExecutable(
         fieldPath: 'launch.executable',
       );
     }
-    return ExecutableIdentity(
-      canonical,
-      stat.size,
-      stat.modified.microsecondsSinceEpoch,
-      'sha256:${sha256.convert(await file.readAsBytes())}',
-    );
+    return ExecutableIdentity(canonical);
   } on CredentialUseFailure {
     rethrow;
   } on Object {
@@ -683,13 +682,17 @@ class CredentialLaunchPlan {
     if (references == 0) throw const CredentialUseFailure('invalid_reference');
   }
 
-  /// A reusable program grant fixes the executable bytes and typed destinations.
-  /// Literal arguments and working directories remain per-operation facts.
+  /// A reusable program grant fixes the canonical executable path and typed
+  /// destinations. Literal arguments and working directories remain
+  /// per-operation facts.
   void requireApprovedProgramScope(CredentialLaunchPlan approved) {
     if (!approved.isProgramReceiver) return;
+    if (identity == null || approved.identity == null) {
+      throw const CredentialUseFailure('scope_not_approved');
+    }
     Object bindings(CredentialLaunchPlan plan) => {
       'receiver': plan.receiver,
-      'executable': plan.identity?.toJson(),
+      'executable': plan.identity!.path,
       'stdin': plan.stdin?.toJson(),
       'argv': {
         for (var i = 0; i < plan.argv.length; i++)

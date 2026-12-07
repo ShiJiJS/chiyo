@@ -272,6 +272,14 @@ void _validateRuntimeSnapshot(
       invalid();
     }
     if (e.protocolVersion == 2) {
+      final identity = e.operationPlan?.identity;
+      final invalidIdentity =
+          identity == null ||
+          identity.path.isEmpty ||
+          (identity.byteLength != null && identity.byteLength! < 1) ||
+          (identity.modifiedMicros != null && identity.modifiedMicros! < 0) ||
+          (identity.sha256 != null &&
+              !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(identity.sha256!));
       if (!r.credentialApproved ||
           e.operationId == null ||
           e.operationId!.length > 128 ||
@@ -279,12 +287,7 @@ void _validateRuntimeSnapshot(
           !operations.putIfAbsent(r.id, () => {}).add(e.operationId!) ||
           e.operationFingerprint == null ||
           !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(e.operationFingerprint!) ||
-          e.operationPlan?.identity == null ||
-          e.operationPlan!.executable.byteLength < 1 ||
-          e.operationPlan!.executable.modifiedMicros < 0 ||
-          !RegExp(
-            r'^sha256:[0-9a-f]{64}$',
-          ).hasMatch(e.operationPlan!.executable.sha256) ||
+          invalidIdentity ||
           e.operationPlan!.receiver != r.plan.receiver) {
         invalid();
       }

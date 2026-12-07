@@ -70,14 +70,17 @@ void main() {
         );
       }
 
-      // Generic program receivers inspect executable without version hard-locks.
+      // Generic program receivers inspect executable without version hard-locks
+      // or binary SHA-256 freezing.
       for (final receiver in CredentialLaunchPlan.supportedReceivers) {
         final identity = await inspectCredentialExecutable(
           Platform.resolvedExecutable,
           receiver,
         );
         expect(identity.path, isNotEmpty);
-        expect(identity.sha256, startsWith('sha256:'));
+        expect(identity.byteLength, isNull);
+        expect(identity.modifiedMicros, isNull);
+        expect(identity.sha256, isNull);
       }
     },
   );

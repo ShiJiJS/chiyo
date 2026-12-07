@@ -294,7 +294,8 @@ class _CredentialUseApprovalPanelState
                       ).convert(r.toRequestInputJson()),
                     ),
                     fact('待审批截止', _time(r.requestExpiresAt)),
-                    fact('程序校验', r.plan.executable.sha256),
+                    if (r.plan.executable.sha256 != null)
+                      fact('程序校验', r.plan.executable.sha256!),
                     const SizedBox(height: 12),
                     Text(
                       '批准后的启动调用',

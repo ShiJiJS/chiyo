@@ -251,10 +251,20 @@ void main() {
         ).resolved(identity, '/canonical/work').requireApprovedScope(approved),
         throwsA(failure('scope_not_approved')),
       );
+      // Same canonical path with changed or omitted digest stays within scope.
+      approved
+          .resolved(
+            ExecutableIdentity(identity.path, 100, 1, 'sha256:${'b' * 64}'),
+            approved.cwd,
+          )
+          .requireApprovedScope(approved);
+      approved
+          .resolved(ExecutableIdentity(identity.path), approved.cwd)
+          .requireApprovedScope(approved);
       expect(
         () => approved
             .resolved(
-              ExecutableIdentity(identity.path, 100, 1, 'sha256:${'b' * 64}'),
+              ExecutableIdentity('${identity.path}-other'),
               approved.cwd,
             )
             .requireApprovedScope(approved),

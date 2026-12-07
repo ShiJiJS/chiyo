@@ -142,19 +142,35 @@ void main() {
             throwsA(isA<CredentialUseFailure>()),
           );
         }
+        // Same canonical path with different or omitted digest stays approved.
+        parsed
+            .resolved(
+              ExecutableIdentity(
+                identity.path,
+                100,
+                1,
+                'sha256:${'a' * 64}',
+              ),
+              parsed.cwd,
+            )
+            .requireApprovedProgramScope(approved);
+        parsed
+            .resolved(ExecutableIdentity(identity.path), parsed.cwd)
+            .requireApprovedProgramScope(approved);
         expect(
           () => parsed
               .resolved(
-                ExecutableIdentity(
-                  identity.path,
-                  identity.byteLength,
-                  identity.modifiedMicros,
-                  'sha256:${'a' * 64}',
-                ),
+                ExecutableIdentity('${identity.path}-other'),
                 parsed.cwd,
               )
               .requireApprovedProgramScope(approved),
-          throwsA(isA<CredentialUseFailure>()),
+          throwsA(
+            isA<CredentialUseFailure>().having(
+              (e) => e.code,
+              'code',
+              'scope_not_approved',
+            ),
+          ),
         );
       }
     },

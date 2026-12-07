@@ -283,8 +283,7 @@ class CredentialProgramPlan {
   void requireApprovedScope(CredentialProgramPlan approved) {
     if (identity == null ||
         approved.identity == null ||
-        _useFingerprint(identity!.toJson()) !=
-            _useFingerprint(approved.identity!.toJson()) ||
+        identity!.path != approved.identity!.path ||
         bindings.any((b) => b.reference.version == null) ||
         approved.bindings.any((b) => b.reference.version == null)) {
       throw const CredentialUseFailure('scope_not_approved');

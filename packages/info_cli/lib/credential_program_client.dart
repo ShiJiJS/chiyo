@@ -413,7 +413,7 @@ class _CredentialProgramExecutor extends _CredentialOutputStore {
         CredentialProgramValueKind.file =>
           '${lease!.path}${Platform.pathSeparator}credential-${bindingIds[location]}.bin',
       };
-      final targetEnv = <String, String>{...workerEnv};
+      final targetEnv = buildCredentialTargetEnvironment();
       for (final entry in plan.env.entries) {
         if (Platform.isWindows) {
           targetEnv.removeWhere(

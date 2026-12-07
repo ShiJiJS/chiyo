@@ -152,7 +152,7 @@ void main() {
     },
   );
   test(
-    'changing executable bytes while preserving size and modification time consumes the attempt without spawning',
+    'updating executable bytes and modification time after approval still executes without executable_changed',
     () async {
       final folder = await Directory.systemTemp.createTemp(
         'runtime-image-change-',
@@ -165,7 +165,14 @@ void main() {
         executablePath: image.path,
         starter: (exe, argv, cwd, env) async {
           spawned = true;
-          throw StateError('Changed executable must never be started');
+          return Process.start(
+            Platform.resolvedExecutable,
+            [File('test/support/credential_child.dart').absolute.path, ...argv],
+            workingDirectory: cwd,
+            environment: env,
+            includeParentEnvironment: false,
+            runInShell: false,
+          );
         },
       );
       addTearDown(() async {
@@ -177,9 +184,7 @@ void main() {
       final bytes = await image.readAsBytes();
       bytes[0] ^= 1;
       await image.writeAsBytes(bytes, flush: true);
-      await image.setLastModified(stat.modified);
-      expect((await image.stat()).size, stat.size);
-      expect((await image.stat()).modified, stat.modified);
+      await image.setLastModified(stat.modified.add(const Duration(seconds: 5)));
       final accepted = await h.client.execute(
         h.runInput(request, operationId: 'exe-change'),
       );
@@ -189,16 +194,11 @@ void main() {
         'command': 'execution-status',
         'executionId': accepted['executionId'],
       });
-      expect(status['executionState'], 'prepare_failed');
-      expect(status['errorCode'], 'executable_changed');
-      expect(status['processStarted'], isFalse);
-      expect(spawned, isFalse);
-      final replay = await h.client.execute(
-        h.runInput(request, operationId: 'exe-change'),
-      );
-      expect(replay['duplicate'], isTrue);
-      expect(replay['executionState'], 'prepare_failed');
-      expect(spawned, isFalse);
+      expect(status['executionState'], 'exited');
+      expect(status['exitCode'], 0);
+      expect(status['errorCode'], isNull);
+      expect(status['processStarted'], isTrue);
+      expect(spawned, isTrue);
     },
   );
   test(
@@ -443,9 +443,11 @@ Future<void> main() async {
       await waitFor(
         () =>
             File('${folder.path}/target-ready').existsSync() &&
-            h.service.owner.credentialExecutions.single.state == 'running',
+            h.service.owner.credentialExecutions.single.state == 'running' &&
+            h.service.owner.credentialExecutions.single.workerPid != null,
       );
-      await File('${folder.path}/kill-worker').writeAsString('kill');
+      final workerPid = h.service.owner.credentialExecutions.single.workerPid!;
+      await File('${folder.path}/kill-worker').writeAsString('$workerPid');
       await waitFor(() => File('${folder.path}/worker-killed').existsSync());
       expect(
         await h.client
@@ -785,7 +787,7 @@ Future<void> main() async {
       expect(jsonDecode(text), {
         'tokenMatches': true,
         'argsMatch': true,
-        'privateConfig': true,
+        'hasPath': true,
         'sessionAbsent': true,
       });
       expect(
