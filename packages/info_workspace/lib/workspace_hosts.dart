@@ -152,3 +152,16 @@ abstract interface class WorkspaceHostSource {
   /// null means confirmed absence, never a failed query.
   Future<WorkspaceHostReceipt?> receipt(String operationId);
 }
+
+/// Optional owner preference for also trusting hosts already recorded in the
+/// current computer's `~/.ssh/known_hosts`.
+abstract interface class WorkspaceHostTrustOptions {
+  Future<bool> readAllowLocalKnownHosts();
+  Future<void> setAllowLocalKnownHosts(bool enabled);
+}
+
+/// Optional incremental merge staging for pasting host keys or syncing local
+/// `~/.ssh/known_hosts` without overwriting unrelated hosts.
+abstract interface class WorkspaceHostMergeSource {
+  Future<WorkspaceHostFile> stageMerge(String name, List<int> additions);
+}

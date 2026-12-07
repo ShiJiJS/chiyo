@@ -88,7 +88,7 @@ String credentialIsolationFacts(
         'program_env' ||
         'program_file' => '固定获批程序及凭据接收位置；普通命令输出会遮住凭据。',
         'ssh_identity' =>
-          '严格校验主机 · 仅所选私钥 · 禁用 agent、密码和交互回退\n主机快照 ${(plan ?? r.plan).sshTrustSnapshotId}\n${(plan ?? r.plan).internalMaterialHashes['ssh_known_hosts']}',
+          '严格校验主机 · 仅所选私钥 · 历史归档记录${(plan ?? r.plan).sshTrustSnapshotId != null ? '\n主机清单 ${(plan ?? r.plan).sshTrustSnapshotId}' : ''}${(plan ?? r.plan).internalMaterialHashes['ssh_known_hosts'] != null ? '\n${(plan ?? r.plan).internalMaterialHashes['ssh_known_hosts']}' : ''}',
         'aws_shared_credentials' =>
           '静态 default 凭据 · 独立空 AWS_CONFIG_FILE · 禁用 metadata、pager 和自动提示',
         _ => '仅本次子进程环境 · 独立 GitHub 配置 · 禁止交互登录',

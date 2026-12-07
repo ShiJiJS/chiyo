@@ -44,9 +44,8 @@ extension _CredentialBatchService on InformationService {
     if (item.expiresAt != null && !_clock().isBefore(item.expiresAt!)) {
       throw const CredentialUseFailure('grant_expired');
     }
-    if (item.destination.ssh case final ssh?) {
-      if (ssh.trustId != _sshHostTrust?.id ||
-          ssh.trustHash != _sshHostTrust?.sha256) {
+    if (item.destination.ssh != null) {
+      if (_sshHostTrust == null && !_sshAllowLocalKnownHosts) {
         throw const CredentialUseFailure('receiver_not_ready');
       }
     }
@@ -237,7 +236,9 @@ extension CredentialBatchAgentAccess on AgentAccess {
           throw const CredentialUseFailure('invalid_reference');
         }
       } else if (candidate.destination.ssh case final ssh?) {
-        if (!ssh.accepts(c.form) || _service._sshHostTrust == null) {
+        if (!ssh.accepts(c.form) ||
+            (_service._sshHostTrust == null &&
+                !_service._sshAllowLocalKnownHosts)) {
           throw const CredentialUseFailure('receiver_not_ready');
         }
       } else if (c.form != CredentialForm.string) {
@@ -257,7 +258,7 @@ extension CredentialBatchAgentAccess on AgentAccess {
                   null,
                   null,
                   null,
-                  candidate.destination.ssh!.trusted(_service._sshHostTrust!),
+                  candidate.destination.ssh,
                 )
               : candidate.destination.program == null
               ? candidate.destination
@@ -582,9 +583,7 @@ extension CredentialBatchAgentAccess on AgentAccess {
             sudoTarget.credentialUse != 'sudo' ||
             loginTarget.host != sudoTarget.host ||
             loginTarget.port != sudoTarget.port ||
-            loginTarget.user != sudoTarget.user ||
-            loginTarget.trustId != sudoTarget.trustId ||
-            loginTarget.trustHash != sudoTarget.trustHash) {
+            loginTarget.user != sudoTarget.user) {
           throw const CredentialUseFailure('scope_not_approved');
         }
         _service._requireBatchItem(login, login.items.single);

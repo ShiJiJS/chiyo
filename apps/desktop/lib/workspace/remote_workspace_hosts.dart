@@ -8,7 +8,11 @@ import 'workspace_source.dart';
 
 /// The original SSH trust UI uses owner-only metadata/receipts from the shared
 /// projection. The selected file is read on this device, never at a server path.
-class RemoteWorkspaceHosts implements WorkspaceHostSource {
+class RemoteWorkspaceHosts
+    implements
+        WorkspaceHostSource,
+        WorkspaceHostTrustOptions,
+        WorkspaceHostMergeSource {
   RemoteWorkspaceHosts(
     this.client, {
     required this.changed,
@@ -83,6 +87,70 @@ class RemoteWorkspaceHosts implements WorkspaceHostSource {
     }
     return hostFileFromJson(value['file']);
   }
+
+  @override
+  Future<bool> readAllowLocalKnownHosts() => _run(() async {
+    final j = await client.request('GET', '/v1/owner/ssh-hosts/preferences');
+    if (j.length != 2 ||
+        j['version'] != 1 ||
+        j['allowLocalKnownHosts'] is! bool) {
+      throw const FormatException();
+    }
+    return j['allowLocalKnownHosts'] as bool;
+  });
+
+  @override
+  Future<void> setAllowLocalKnownHosts(bool enabled) => _run(() async {
+    final j = await client.request('POST', '/v1/owner/ssh-hosts/preferences', {
+      'version': 1,
+      'allowLocalKnownHosts': enabled,
+    });
+    if (j.length != 2 ||
+        j['version'] != 1 ||
+        j['allowLocalKnownHosts'] != enabled) {
+      throw const FormatException();
+    }
+    changed();
+  }, mutation: true);
+
+  @override
+  Future<WorkspaceHostFile> stageMerge(
+    String name,
+    List<int> additions,
+  ) => _run(() async {
+    final op = workspaceOperationId();
+    final j = await client.request('POST', '/v1/owner/ssh-hosts/merge-inputs', {
+      'version': 1,
+      'operationId': op,
+      'name': name,
+      'bytes': base64Encode(additions),
+    });
+    if (j.length != 3 ||
+        j['version'] != 1 ||
+        !j.containsKey('file') ||
+        j['digest'] is! String) {
+      throw const FormatException();
+    }
+    final selected = hostFileFromJson(j['file']);
+    final digest = j['digest'] as String;
+    if (_closed) {
+      try {
+        await client.request(
+          'DELETE',
+          '/v1/owner/ssh-hosts/selections/${Uri.encodeComponent(selected.selectionId)}',
+        );
+      } on Object {
+        /* Server expiry releases a disconnected selection. */
+      }
+      _check();
+    }
+    _selections[selected.selectionId] = (
+      name: selected.name,
+      length: selected.byteLength,
+      digest: digest,
+    );
+    return selected;
+  }, mutation: true);
 
   Future<WorkspaceHostFile> stage(
     String name,

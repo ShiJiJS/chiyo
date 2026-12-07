@@ -35,7 +35,11 @@ class _HostSelection {
 
 /// Explicitly imported known_hosts is the real SSH receiver trust source.
 /// This adapter does not probe hosts or invent network observations.
-class OwnerWorkspaceHosts implements WorkspaceHostSource {
+class OwnerWorkspaceHosts
+    implements
+        WorkspaceHostSource,
+        WorkspaceHostTrustOptions,
+        WorkspaceHostMergeSource {
   OwnerWorkspaceHosts({required this.owner, required this.changed})
     : _scope = owner.captureLibraryScope();
   final core.OwnerAccess owner;
@@ -110,6 +114,43 @@ class OwnerWorkspaceHosts implements WorkspaceHostSource {
       throw const WorkspaceFailure('selection_busy', '请先关闭已有文件预览。');
     }
   });
+
+  @override
+  Future<bool> readAllowLocalKnownHosts() =>
+      _run(() async => owner.sshAllowLocalKnownHosts);
+
+  @override
+  Future<void> setAllowLocalKnownHosts(bool enabled) => _run(() async {
+    await owner.setSshAllowLocalKnownHosts(enabled);
+    changed();
+  });
+
+  @override
+  Future<WorkspaceHostFile> stageMerge(String name, List<int> additions) {
+    final input = List<int>.unmodifiable(additions);
+    return _run(() async {
+      await checkSelectionAvailable();
+      final List<int> merged;
+      try {
+        merged = core.mergeSshKnownHosts(owner.sshKnownHosts?.bytes, input);
+      } on core.AccessFailure {
+        throw const WorkspaceFailure(
+          'invalid_ssh_known_hosts',
+          '主机公钥格式无效；请检查是否为标准 known_hosts 行（如 host ssh-ed25519 AAAA...）。',
+        );
+      }
+      final label = name.trim().isEmpty
+          ? (owner.sshKnownHosts?.name ?? 'known_hosts')
+          : name.trim();
+      final selected = WorkspaceHostFile(
+        workspaceOperationId(),
+        label,
+        merged.length,
+      );
+      _selections[selected.selectionId] = _HostSelection(selected, merged);
+      return selected;
+    });
+  }
 
   /// Trusted Host staging only. Paths and native file selection stay on the
   /// client; the shared projection owns preview/version/receipt behavior.

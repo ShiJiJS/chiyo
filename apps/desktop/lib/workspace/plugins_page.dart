@@ -8,6 +8,7 @@ import 'plugin_dialogs.dart';
 import 'plugin_widgets.dart';
 import 'plugins_controller.dart';
 import 'workspace_source.dart';
+import 'host_file_selection.dart';
 import 'host_settings.dart';
 import 'host_import_dialog.dart';
 import 'plugin_authoring_guide.dart';
@@ -87,6 +88,38 @@ class _PluginsPageState extends State<PluginsPage> {
         context,
         widget.hosts!,
         widget.hostFilePicker!,
+      );
+      if (mounted && result != null) await model.load();
+    } finally {
+      widget.onModalChanged?.call(false);
+    }
+  }
+
+  Future<void> _pasteHostKeys() async {
+    widget.onModalChanged?.call(true);
+    try {
+      final result = await showHostPasteImport(context, widget.hosts!);
+      if (mounted && result != null) await model.load();
+    } finally {
+      widget.onModalChanged?.call(false);
+    }
+  }
+
+  Future<void> _syncLocalKnownHosts() async {
+    final hosts = widget.hosts;
+    if (hosts == null || hosts is! WorkspaceHostMergeSource) return;
+    final mergeSource = hosts as WorkspaceHostMergeSource;
+    widget.onModalChanged?.call(true);
+    try {
+      final result = await showHostFileImport(
+        context,
+        hosts,
+        () async {
+          final local = await readLocalKnownHostsFile();
+          return mergeSource.stageMerge(local.name, local.bytes);
+        },
+        title: '从本机 ~/.ssh/known_hosts 同步',
+        mergeMode: true,
       );
       if (mounted && result != null) await model.load();
     } finally {
@@ -583,6 +616,18 @@ class _PluginsPageState extends State<PluginsPage> {
                 onOpen: _openHost,
                 onImport: ready && p.enabled && widget.hostFilePicker != null
                     ? _importHostFile
+                    : null,
+                onPaste:
+                    ready &&
+                        p.enabled &&
+                        widget.hosts is WorkspaceHostMergeSource
+                    ? _pasteHostKeys
+                    : null,
+                onSyncLocal:
+                    ready &&
+                        p.enabled &&
+                        widget.hosts is WorkspaceHostMergeSource
+                    ? _syncLocalKnownHosts
                     : null,
               )
             else if (model.tab == PluginTab.instructions) ...[

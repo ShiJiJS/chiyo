@@ -1,10 +1,11 @@
+import 'dart:convert';
 import 'package:info_core/info_core.dart';
 import 'package:test/test.dart';
 import 'fixtures/ssh_session_fixture.dart' show knownHostBytes;
 
 void main() {
   test(
-    'SSH session grant is fixed to device/chat/version/trust and can end with chat',
+    'SSH session grant is scoped to device/chat/version/target, survives unrelated host updates, and supports local known_hosts toggle',
     () async {
       var now = DateTime.utc(2026, 11, 14);
       final service = InformationService(
@@ -29,7 +30,7 @@ void main() {
         suggestedBinding: '',
         discoverable: true,
       );
-      final trust = await service.owner.configureSshKnownHosts(
+      await service.owner.configureSshKnownHosts(
         'fixture',
         knownHostBytes(),
       );
@@ -62,7 +63,8 @@ void main() {
         input,
         operationId: 'request',
       );
-      expect(request.items.single.destination.ssh!.trustId, trust.id);
+      expect(request.items.single.destination.ssh!.host, 'example.test');
+      expect(request.items.single.destination.ssh!.trustId, isNull);
       expect(
         () => service.agent.checkSshSessionGrant(session, device, request.id),
         throwsA(isA<CredentialUseFailure>()),
@@ -217,13 +219,84 @@ void main() {
         ),
         throwsA(isA<CredentialUseFailure>()),
       );
-      await service.owner.configureSshKnownHosts(
-        'replacement',
-        knownHostBytes(),
+      // Updating the trusted host list (e.g. adding another server) must NOT
+      // invalidate existing approved SSH grants for unrelated servers.
+      final extraHost = utf8.encode(
+        '${utf8.decode(knownHostBytes())}\nsecond.example ${utf8.decode(knownHostBytes()).trim().split(RegExp(r'\s+')).skip(1).join(' ')}\n',
       );
+      await service.owner.configureSshKnownHosts('updated', extraHost);
+      final afterUpdate = service.agent.checkSshSessionGrant(
+        session,
+        device,
+        request.id,
+        includeTrust: true,
+      );
+      expect(afterUpdate['status'], 'ok');
+      expect(base64Decode(afterUpdate['knownHostsBase64'] as String), extraHost);
+      expect(afterUpdate['allowLocalKnownHosts'], isFalse);
+
+      // Clearing managed known_hosts blocks SSH when local fallback is disabled.
+      await service.owner.clearSshKnownHosts();
       expect(
         () => service.agent.checkSshSessionGrant(session, device, request.id),
-        throwsA(isA<CredentialUseFailure>()),
+        throwsA(
+          isA<CredentialUseFailure>().having(
+            (e) => e.code,
+            'code',
+            'receiver_not_ready',
+          ),
+        ),
+      );
+
+      // Enabling local ~/.ssh/known_hosts fallback allows checking and serving
+      // the grant even when managed known_hosts is empty.
+      await service.owner.setSshAllowLocalKnownHosts(true);
+      final withLocal = service.agent.checkSshSessionGrant(
+        session,
+        device,
+        request.id,
+        includeTrust: true,
+      );
+      expect(withLocal['status'], 'ok');
+      expect(withLocal['allowLocalKnownHosts'], isTrue);
+      expect(base64Decode(withLocal['knownHostsBase64'] as String), isEmpty);
+    },
+  );
+
+  test(
+    'mergeSshKnownHosts appends new entries, deduplicates repeats, un-revokes matching keys, and rejects invalid lines',
+    () {
+      final first = knownHostBytes();
+      final parts = utf8.decode(first).trim().split(RegExp(r'\s+'));
+      final keyType = parts[1];
+      final keyBlob = parts[2];
+      final second = utf8.encode('second.example $keyType $keyBlob\n');
+
+      final merged = mergeSshKnownHosts(first, second);
+      final mergedText = utf8.decode(merged);
+      expect(mergedText, contains(parts[0]));
+      expect(mergedText, contains('second.example'));
+
+      // Exact duplicate does not add another copy.
+      final deduped = mergeSshKnownHosts(merged, second);
+      expect(
+        const LineSplitter()
+            .convert(utf8.decode(deduped))
+            .where((l) => l.trim().startsWith('second.example'))
+            .length,
+        1,
+      );
+
+      // Re-adding a non-revoked entry replaces a matching @revoked line.
+      final revoked = utf8.encode('@revoked second.example $keyType $keyBlob\n');
+      final restored = utf8.decode(mergeSshKnownHosts(revoked, second));
+      expect(restored, isNot(contains('@revoked')));
+      expect(restored, contains('second.example $keyType $keyBlob'));
+
+      // Invalid input fails closed.
+      expect(
+        () => mergeSshKnownHosts(first, utf8.encode('bad-host not-a-key\n')),
+        throwsA(isA<AccessFailure>()),
       );
     },
   );

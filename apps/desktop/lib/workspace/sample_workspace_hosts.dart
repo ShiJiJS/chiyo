@@ -7,7 +7,11 @@ enum SampleHostScenario { fingerprintChanged, missingFingerprint }
 
 /// Resettable owner facts. This provider never observes a real host or grants
 /// credential use; its fingerprints are deliberately fictional fixtures.
-class SampleWorkspaceHosts implements WorkspaceHostSource {
+class SampleWorkspaceHosts
+    implements
+        WorkspaceHostSource,
+        WorkspaceHostTrustOptions,
+        WorkspaceHostMergeSource {
   SampleWorkspaceHosts({
     required this.readable,
     required this.beforeWrite,
@@ -35,6 +39,7 @@ class SampleWorkspaceHosts implements WorkspaceHostSource {
   final _operations =
       <String, ({String intent, WorkspaceHostReceipt receipt})>{};
   int _version = 1;
+  bool _allowLocalKnownHosts = false;
   bool loseNextReply = false;
   late final _imports = SampleHostFileImports(
     readable: readable,
@@ -51,6 +56,26 @@ class SampleWorkspaceHosts implements WorkspaceHostSource {
   }
 
   set loseNextImportReply(bool value) => _imports.loseNextReply = value;
+  @override
+  Future<bool> readAllowLocalKnownHosts() async {
+    await readable();
+    return _allowLocalKnownHosts;
+  }
+
+  @override
+  Future<void> setAllowLocalKnownHosts(bool enabled) async {
+    await readable();
+    beforeWrite();
+    _allowLocalKnownHosts = enabled;
+    changed();
+  }
+
+  @override
+  Future<WorkspaceHostFile> stageMerge(String name, List<int> additions) async {
+    await readable();
+    return _imports.stageMerge(name, additions);
+  }
+
   @override
   Future<WorkspaceHostImportStatus?> importedFile() async {
     await readable();
@@ -115,6 +140,7 @@ class SampleWorkspaceHosts implements WorkspaceHostSource {
     _trusted.clear();
     _endpoints.clear();
     _operations.clear();
+    _allowLocalKnownHosts = false;
     _version++;
     loseNextReply = false;
   }
@@ -140,6 +166,7 @@ class SampleWorkspaceHosts implements WorkspaceHostSource {
       ..clear()
       ..addAll(_fixtureFingerprints);
     _operations.clear();
+    _allowLocalKnownHosts = false;
     _version++;
     loseNextReply = false;
   }

@@ -9,9 +9,10 @@ extension SshSessionAgentAccess on AgentAccess {
     SshSessionTarget target,
   ) {
     _service._requireSession(session);
-    final trust = _service._sshHostTrust;
-    if (trust == null) throw const CredentialUseFailure('receiver_not_ready');
-    final expected = _useFingerprint(target.trusted(trust).toJson());
+    if (_service._sshHostTrust == null && !_service._sshAllowLocalKnownHosts) {
+      throw const CredentialUseFailure('receiver_not_ready');
+    }
+    final expected = _useFingerprint(target.scopeJson);
     for (final request
         in _service._batchRepository.credentialBatches.reversed) {
       if (request.deviceId != device ||
@@ -23,7 +24,7 @@ extension SshSessionAgentAccess on AgentAccess {
       if (item.credentialId != credentialId ||
           item.version != version ||
           item.destination.ssh == null ||
-          _useFingerprint(item.destination.ssh!.toJson()) != expected) {
+          _useFingerprint(item.destination.ssh!.scopeJson) != expected) {
         continue;
       }
       try {
@@ -40,7 +41,7 @@ extension SshSessionAgentAccess on AgentAccess {
   }
 
   /// Checks live grant, fixed credential version, source device/chat and the
-  /// approved host-trust snapshot without claiming login material again.
+  /// current trusted host list without claiming login material again.
   Map<String, Object?> checkSshSessionGrant(
     String session,
     String device,
@@ -63,8 +64,12 @@ extension SshSessionAgentAccess on AgentAccess {
       'itemId': item.id,
       'credentialId': item.credentialId,
       'version': item.version,
-      if (includeTrust)
-        'knownHostsBase64': base64Encode(_service._sshHostTrust!.bytes),
+      if (includeTrust) ...{
+        'knownHostsBase64': base64Encode(
+          _service._sshHostTrust?.bytes ?? const <int>[],
+        ),
+        'allowLocalKnownHosts': _service._sshAllowLocalKnownHosts,
+      },
     };
   }
 }

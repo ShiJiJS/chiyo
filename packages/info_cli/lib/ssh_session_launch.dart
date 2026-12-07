@@ -102,6 +102,45 @@ Map<String, String> buildSshSessionEnvironment(
   return result;
 }
 
+/// Returns the default local OpenSSH user known_hosts path (`~/.ssh/known_hosts`),
+/// or null if no user home directory is present in [environment].
+String? defaultLocalKnownHostsPath({
+  Map<String, String>? environment,
+  bool? isWindows,
+}) {
+  final env = environment ?? Platform.environment;
+  final windows = isWindows ?? Platform.isWindows;
+  final home = windows
+      ? (env['USERPROFILE'] ?? env['HOME'])
+      : env['HOME'];
+  if (home == null || home.trim().isEmpty) return null;
+  final sep = windows ? '\\' : '/';
+  final normalized = home.endsWith(sep)
+      ? home.substring(0, home.length - 1)
+      : home;
+  return '$normalized$sep.ssh${sep}known_hosts';
+}
+
+/// Reads the user's local `~/.ssh/known_hosts` bytes (up to 1 MiB) for read-only
+/// OpenSSH host verification when the owner explicitly enabled local known_hosts
+/// fallback. Returns empty bytes if missing or unreadable, and never modifies it.
+Future<List<int>> readLocalKnownHostsBytes({String? path}) async {
+  final resolved = path ?? defaultLocalKnownHostsPath();
+  if (resolved == null) return const [];
+  try {
+    final file = File(resolved);
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file ||
+        stat.size <= 0 ||
+        stat.size > 1048576) {
+      return const [];
+    }
+    return await file.readAsBytes();
+  } on Object {
+    return const [];
+  }
+}
+
 /// Config and target arguments are constructed here, never appended by Agents.
 /// User ~/.ssh/config, ProxyJump, ProxyCommand and ssh-agent remain enabled;
 /// OpenSSH opens a native remote PTY login shell with zero remote Python helper.

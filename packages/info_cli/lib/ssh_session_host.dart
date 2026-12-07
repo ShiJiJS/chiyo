@@ -563,9 +563,13 @@ class SshSessionHost {
     ManagedCredentialFiles.write(
       lease,
       'known-hosts',
-      base64Decode(grant['knownHostsBase64'] as String),
+      base64Decode(grant['knownHostsBase64'] as String? ?? ''),
     );
-    ManagedCredentialFiles.write(lease, 'global-known-hosts', const []);
+    final allowLocalKnownHosts = grant['allowLocalKnownHosts'] == true;
+    final localKnownHosts = allowLocalKnownHosts
+        ? await readLocalKnownHostsBytes()
+        : const <int>[];
+    ManagedCredentialFiles.write(lease, 'global-known-hosts', localKnownHosts);
     if (target.authentication == 'publickey') {
       ManagedCredentialFiles.write(lease, 'credential.bin', secret);
     }
@@ -672,6 +676,8 @@ class SshSessionHost {
       final result = <String, dynamic>{
         'status': 'session_lost',
         'sessionId': id,
+        'host': target.host,
+        'port': target.port,
         'reason': session.closeReason,
         'phase': phase,
         'cause': switch (error) {

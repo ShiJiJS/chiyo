@@ -62,13 +62,16 @@ class SshSessionTarget {
       (authentication == 'publickey'
           ? CredentialForm.file
           : CredentialForm.string);
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> get scopeJson => {
     'host': host,
     'port': port,
     'user': user,
     'authentication': authentication,
     'credentialUse': credentialUse,
     'validity': validity,
+  };
+  Map<String, Object?> toJson() => {
+    ...scopeJson,
     if (trustId != null) 'trustId': trustId,
     if (trustHash != null) 'trustHash': trustHash,
   };

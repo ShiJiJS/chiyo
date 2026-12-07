@@ -262,4 +262,83 @@ void main() {
       );
     },
   );
+
+  test(
+    'HTTPS owner ssh-hosts preferences and merge-inputs persist local known_hosts toggle and incremental merges',
+    () async {
+      final f = await DeviceCredentialFixture.create();
+      addTearDown(f.dispose);
+      final initialPrefs = await f.owner.request(
+        'GET',
+        '/v1/owner/ssh-hosts/preferences',
+      );
+      expect(initialPrefs['allowLocalKnownHosts'], isFalse);
+
+      final updatedPrefs = await f.owner.request(
+        'POST',
+        '/v1/owner/ssh-hosts/preferences',
+        {'version': 1, 'allowLocalKnownHosts': true},
+      );
+      expect(updatedPrefs['allowLocalKnownHosts'], isTrue);
+      expect(f.runtime.service.owner.sshAllowLocalKnownHosts, isTrue);
+
+      final first = await f.owner.request(
+        'POST',
+        '/v1/owner/ssh-hosts/merge-inputs',
+        {
+          'version': 1,
+          'operationId': 'merge-first',
+          'name': 'known_hosts',
+          'bytes': base64Encode(knownHostBytes()),
+        },
+      );
+      final firstFile = hostFileFromJson(first['file']);
+      final firstPreview = hostImportPreviewFromJson(
+        (await f.owner.request(
+          'GET',
+          '/v1/owner/ssh-hosts/previews/${firstFile.selectionId}',
+        ))['preview'],
+      );
+      await f.owner.request(
+        'POST',
+        '/v1/owner/ssh-hosts/imports',
+        hostImportChangeToJson(
+          WorkspaceHostImportChange('apply-merge-first', firstPreview),
+        ),
+      );
+
+      final parts = utf8.decode(knownHostBytes()).trim().split(RegExp(r'\s+'));
+      final secondLine = utf8.encode(
+        'merged-second.example ${parts[1]} ${parts[2]}\n',
+      );
+      final second = await f.owner.request(
+        'POST',
+        '/v1/owner/ssh-hosts/merge-inputs',
+        {
+          'version': 1,
+          'operationId': 'merge-second',
+          'name': 'known_hosts',
+          'bytes': base64Encode(secondLine),
+        },
+      );
+      final secondFile = hostFileFromJson(second['file']);
+      final secondPreview = hostImportPreviewFromJson(
+        (await f.owner.request(
+          'GET',
+          '/v1/owner/ssh-hosts/previews/${secondFile.selectionId}',
+        ))['preview'],
+      );
+      expect(secondPreview.entries.length, 2);
+      await f.owner.request(
+        'POST',
+        '/v1/owner/ssh-hosts/imports',
+        hostImportChangeToJson(
+          WorkspaceHostImportChange('apply-merge-second', secondPreview),
+        ),
+      );
+      final stored = utf8.decode(f.runtime.service.owner.sshKnownHosts!.bytes);
+      expect(stored, contains(parts[0]));
+      expect(stored, contains('merged-second.example'));
+    },
+  );
 }

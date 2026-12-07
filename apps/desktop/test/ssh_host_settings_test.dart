@@ -63,6 +63,13 @@ void main() {
       expect(service.owner.sshKnownHosts, isNotNull);
       await tap('确认清除');
       expect(service.owner.sshKnownHosts, isNull);
+      expect(service.owner.sshAllowLocalKnownHosts, isFalse);
+      await tester.runAsync(() async {
+        await tester.tap(find.byType(Switch));
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pumpAndSettle();
+      expect(service.owner.sshAllowLocalKnownHosts, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

@@ -123,6 +123,44 @@ final class OwnerHostRoutes {
     }
     if (path.length == 4 && path.last == 'inputs' && method == 'POST')
       return (200, await upload(body!));
+    if (path.length == 4 && path.last == 'merge-inputs' && method == 'POST') {
+      _shape(body!, {'version', 'operationId', 'name', 'bytes'});
+      if (body['version'] != 1 ||
+          body['name'] is! String ||
+          body['bytes'] is! String ||
+          (body['bytes'] as String).length > ((1048576 + 2) ~/ 3) * 4) {
+        throw const FormatException();
+      }
+      _id(body['operationId']);
+      final bytes = base64Decode(body['bytes'] as String);
+      if (bytes.isEmpty || bytes.length > 1048576) {
+        throw const FormatException();
+      }
+      final file = await source.stageMerge(body['name'] as String, bytes);
+      final preview = await source.previewImport(file.selectionId);
+      return (
+        200,
+        {'version': 1, 'file': hostFileToJson(file), 'digest': preview.digest},
+      );
+    }
+    if (path.length == 4 && path.last == 'preferences' && method == 'GET') {
+      return (
+        200,
+        {
+          'version': 1,
+          'allowLocalKnownHosts': await source.readAllowLocalKnownHosts(),
+        },
+      );
+    }
+    if (path.length == 4 && path.last == 'preferences' && method == 'POST') {
+      _shape(body!, {'version', 'allowLocalKnownHosts'});
+      if (body['version'] != 1 || body['allowLocalKnownHosts'] is! bool) {
+        throw const FormatException();
+      }
+      final enabled = body['allowLocalKnownHosts'] as bool;
+      await source.setAllowLocalKnownHosts(enabled);
+      return (200, {'version': 1, 'allowLocalKnownHosts': enabled});
+    }
     if (path.length == 5 && path[3] == 'inputs' && method == 'GET') {
       final input = _inputs[_id(path.last)];
       return input == null

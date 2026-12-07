@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../desktop_controls.dart';
 import '../prototype_icons.dart';
 import '../ui_palette.dart';
+import 'host_import_dialog.dart';
 import 'host_mutation.dart';
 import 'library_widgets.dart';
 import 'workspace_source.dart';
@@ -95,12 +96,16 @@ class HostSettingsPanel extends StatefulWidget {
     required this.changes,
     required this.onOpen,
     this.onImport,
+    this.onPaste,
+    this.onSyncLocal,
     this.readGeneration = 0,
   });
   final WorkspaceHostSource source;
   final Stream<WorkspaceRecordRef?> changes;
   final ValueChanged<WorkspaceHostTarget> onOpen;
   final VoidCallback? onImport;
+  final VoidCallback? onPaste;
+  final VoidCallback? onSyncLocal;
   final int readGeneration;
   @override
   State<HostSettingsPanel> createState() => _HostSettingsPanelState();
@@ -109,10 +114,48 @@ class HostSettingsPanel extends StatefulWidget {
 class _HostSettingsPanelState extends State<HostSettingsPanel> {
   late Future<AsyncSnapshot<List<WorkspaceHostIdentity>>> _read;
   late Future<AsyncSnapshot<WorkspaceHostImportStatus?>> _imported;
+  Future<AsyncSnapshot<bool>>? _allowLocal;
+  bool _savingAllowLocal = false;
+  String? _allowLocalError;
   late StreamSubscription<WorkspaceRecordRef?> _subscription;
   void _load() {
     _read = _hostRead(widget.source.load());
     _imported = _hostRead(widget.source.importedFile());
+    if (widget.source case final WorkspaceHostTrustOptions options) {
+      _allowLocal = _hostRead(options.readAllowLocalKnownHosts());
+    } else {
+      _allowLocal = null;
+    }
+  }
+
+  Future<void> _toggleAllowLocal(bool value) async {
+    final source = widget.source;
+    if (source is! WorkspaceHostTrustOptions || _savingAllowLocal) return;
+    final options = source as WorkspaceHostTrustOptions;
+    setState(() {
+      _savingAllowLocal = true;
+      _allowLocalError = null;
+    });
+    try {
+      await options.setAllowLocalKnownHosts(value);
+      if (mounted) {
+        setState(() {
+          _allowLocal = Future.value(
+            AsyncSnapshot.withData(ConnectionState.done, value),
+          );
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _allowLocalError = e is WorkspaceFailure
+              ? e.message
+              : '未能保存本机 known_hosts 兼容设置，请重试。';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _savingAllowLocal = false);
+    }
   }
 
   @override
@@ -216,7 +259,7 @@ class _HostSettingsPanelState extends State<HostSettingsPanel> {
         ),
         const SizedBox(height: 7),
         Text(
-          '核对地址、端口和指纹后再确认主机。身份确认不代表批准使用登录凭据。',
+          '管理受信任主机公钥清单（known_hosts）。增删单台主机公钥不会作废其他无关服务器的已批准 SSH 授权；身份确认不代表批准使用登录凭据。',
           style: libraryText(
             context,
             13,
@@ -226,11 +269,31 @@ class _HostSettingsPanelState extends State<HostSettingsPanel> {
         ),
       ],
     );
-    final action = DesktopButton(
-      key: const ValueKey('host-import'),
-      onPressed: widget.onImport,
-      fontSize: 12,
-      child: const Text('导入 known_hosts'),
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (widget.onPaste != null)
+          DesktopButton(
+            key: const ValueKey('host-paste'),
+            onPressed: widget.onPaste,
+            fontSize: 12,
+            child: const Text('粘贴主机公钥'),
+          ),
+        if (widget.onSyncLocal != null)
+          DesktopButton(
+            key: const ValueKey('host-sync-local'),
+            onPressed: widget.onSyncLocal,
+            fontSize: 12,
+            child: const Text('从本机同步'),
+          ),
+        DesktopButton(
+          key: const ValueKey('host-import'),
+          onPressed: widget.onImport,
+          fontSize: 12,
+          child: const Text('导入 known_hosts'),
+        ),
+      ],
     );
     return MediaQuery.textScalerOf(context).scale(1) >= 1.6
         ? Column(
@@ -238,7 +301,7 @@ class _HostSettingsPanelState extends State<HostSettingsPanel> {
             children: [
               label,
               const SizedBox(height: 12),
-              Align(alignment: Alignment.centerLeft, child: action),
+              Align(alignment: Alignment.centerLeft, child: actions),
             ],
           )
         : Row(
@@ -246,9 +309,68 @@ class _HostSettingsPanelState extends State<HostSettingsPanel> {
             children: [
               Expanded(child: label),
               const SizedBox(width: 16),
-              action,
+              actions,
             ],
           );
+  }
+
+  Widget _localKnownHostsSwitch(BuildContext context) {
+    final future = _allowLocal;
+    if (future == null) return const SizedBox.shrink();
+    final c = UiPalette.of(context);
+    return FutureBuilder<AsyncSnapshot<bool>>(
+      future: future,
+      builder: (context, snapshot) {
+        final ready =
+            snapshot.connectionState == ConnectionState.done &&
+            !snapshot.data!.hasError;
+        final enabled = ready ? (snapshot.data!.data ?? false) : false;
+        return Container(
+          key: const ValueKey('host-allow-local-card'),
+          margin: const EdgeInsets.only(bottom: 20),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: c.rail,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '同时信任本机连过的 SSH 服务器（参考 ~/.ssh/known_hosts）',
+                      style: libraryText(context, 14, weight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Switch(
+                    key: const ValueKey('host-allow-local-known-hosts'),
+                    value: enabled,
+                    onChanged: !ready || _savingAllowLocal
+                        ? null
+                        : _toggleAllowLocal,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '开启后，使用 chiyo ssh 连接服务器时，除了上方知予保存的受信任清单外，还会一并信任你平时在这台电脑终端连过、已记录在本机 ~/.ssh/known_hosts 里的服务器，无需逐台重复导入。仍保持严格主机公钥校验（陌生主机或密钥变化照常拦截）；该设置及本机文件仅对当前电脑生效，不会跨设备同步。',
+                style: libraryText(context, 12, color: c.muted, height: 1.7),
+              ),
+              if (_allowLocalError != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _allowLocalError!,
+                  style: libraryText(context, 12, color: c.danger),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -257,6 +379,7 @@ class _HostSettingsPanelState extends State<HostSettingsPanel> {
     children: [
       _heading(context),
       const SizedBox(height: 20),
+      _localKnownHostsSwitch(context),
       FutureBuilder<AsyncSnapshot<WorkspaceHostImportStatus?>>(
         future: _imported,
         builder: (context, snapshot) {
@@ -473,6 +596,19 @@ class _HostDialogState extends State<_HostDialog> {
               _fact('连接地址', h.endpoint?.label ?? '地址或端口不完整'),
               _fact('当前状态', h.state.label),
               _fact('当前公钥指纹', h.fingerprint ?? '尚未取得指纹，不能确认主机。'),
+              if (h.state == WorkspaceHostState.missingFingerprint)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    '尚未收录这台服务器的 known_hosts 公钥。可点击下方「粘贴主机公钥」直接补录，或在「SSH 主机信任」中从本机 ~/.ssh/known_hosts 同步 / 开启「同时信任本机连过的 SSH 服务器」。',
+                    style: libraryText(
+                      context,
+                      13,
+                      color: UiPalette.of(context).muted,
+                      height: 1.7,
+                    ),
+                  ),
+                ),
               if (h.trustedFingerprint != null)
                 _fact('已确认的指纹', h.trustedFingerprint!),
               if (h.state == WorkspaceHostState.changed) ...[
@@ -526,6 +662,23 @@ class _HostDialogState extends State<_HostDialog> {
             onPressed: _mutation.frozen ? null : () => Navigator.pop(context),
             child: const Text('关闭'),
           ),
+          if (h?.state == WorkspaceHostState.missingFingerprint &&
+              widget.source is WorkspaceHostMergeSource &&
+              h?.pluginEnabled == true)
+            DesktopButton(
+              key: const ValueKey('host-dialog-paste'),
+              onPressed: _mutation.frozen
+                  ? null
+                  : () async {
+                      final receipt = await showHostPasteImport(
+                        context,
+                        widget.source,
+                        hostHint: h?.endpoint?.label,
+                      );
+                      if (mounted && receipt != null) await _load();
+                    },
+              child: const Text('粘贴主机公钥'),
+            ),
           if (h?.target.record != null && widget.onRecord != null)
             DesktopButton(
               key: const ValueKey('host-view-record'),

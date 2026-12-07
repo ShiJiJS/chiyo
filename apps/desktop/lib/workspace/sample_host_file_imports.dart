@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
-import 'package:info_core/info_core.dart' show validateSshKnownHosts;
+import 'package:info_core/info_core.dart'
+    show mergeSshKnownHosts, validateSshKnownHosts;
 import 'workspace_source.dart';
 
 /// In-memory file-import facts. No file system, network or production trust store.
@@ -56,6 +57,25 @@ class SampleHostFileImports {
     final file = WorkspaceHostFile(workspaceOperationId(), name, bytes.length);
     _files[file.selectionId] = (file: file, bytes: List.unmodifiable(bytes));
     return file;
+  }
+
+  WorkspaceHostFile stageMerge(String name, List<int> additions) {
+    if (!pluginEnabled()) {
+      throw const WorkspaceFailure('unavailable', '请先启用服务器插件。');
+    }
+    final List<int> merged;
+    try {
+      merged = mergeSshKnownHosts(_confirmed?.bytes, additions);
+    } catch (_) {
+      throw const WorkspaceFailure(
+        'invalid_ssh_known_hosts',
+        '主机公钥格式无效；请检查是否为标准 known_hosts 行。',
+      );
+    }
+    final label = name.trim().isEmpty
+        ? (_confirmed?.status.name ?? 'known_hosts')
+        : name.trim();
+    return _stage(label, merged);
   }
 
   void reset() {

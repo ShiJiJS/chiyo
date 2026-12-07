@@ -496,10 +496,20 @@ class SshSession {
     _secrets.clear();
     if (!_ready.isCompleted) {
       final diag = _openingDiagnostics.toString();
+      final lower = diag.toLowerCase();
       final failureCode = diag.contains('ssh_login_challenge_repeated')
           ? 'ssh_login_challenge_repeated'
           : diag.contains('ssh_login_challenge_unsupported')
           ? 'ssh_login_challenge_unsupported'
+          : (lower.contains('remote host identification has changed') ||
+                RegExp(r'host key for .+ has changed').hasMatch(lower) ||
+                lower.contains('offending ') ||
+                lower.contains('key is revoked'))
+          ? 'ssh_host_key_changed'
+          : (lower.contains('host key verification failed') ||
+                RegExp(r'no .+ host key is known for').hasMatch(lower) ||
+                lower.contains('authenticity of host'))
+          ? 'ssh_host_unknown'
           : 'remote_capability_unavailable';
       if (failureCode != 'remote_capability_unavailable') {
         closeReason ??= failureCode;

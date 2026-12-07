@@ -903,6 +903,7 @@ class ChiyoCli {
       'field_removed' => 8,
       'delivery_unknown' => 7,
       'access_denied' => 3,
+      'receiver_not_ready' => 3,
       'delivery_io_failed' || 'attachment_integrity_failed' => 5,
       _ => switch (status) {
         'service_unavailable' ||
@@ -960,6 +961,8 @@ class ChiyoCli {
             '系统未允许访问填写目标。请在 App「设置 → 凭据填写」检查系统权限，再重新检查目标。',
           3 when code == 'browser_unavailable' =>
             '指定浏览器不可用；请检查浏览器控制入口、实例和页面，再重新检查目标。',
+          3 when code == 'receiver_not_ready' && i.path.startsWith('ssh ') =>
+            '尚未配置受信任的 SSH 主机公钥清单。请在知予桌面 App 的「设置 → 插件 → 服务器 → SSH 主机信任」中导入或粘贴主机公钥，或开启「同时信任本机连过的 SSH 服务器」开关后再重试。',
           3 => '当前聊天、连接或所需能力不可用；请检查连接和软件版本。',
           4 => '本次操作没有有效批准；请查看原申请状态。',
           5
@@ -979,6 +982,14 @@ class ChiyoCli {
               when i.path == 'ssh open' &&
                   data['cause'] == 'ssh_login_challenge_unsupported' =>
             'SSH 登录遇到非标准密码提示（如验证码、私钥口令或改密），需要人工交互；已安全拒答且未发送密码。',
+          7
+              when i.path == 'ssh open' &&
+                  data['cause'] == 'ssh_host_unknown' =>
+            '未在受信任主机清单中找到目标服务器${data['host'] != null ? ' ${data['host']}${data['port'] != null ? ':${data['port']}' : ''}' : ''} 的主机公钥（unknown host）。请在知予桌面 App 的「服务器详情 → 主机身份」或「设置 → 插件 → 服务器 → SSH 主机信任」中粘贴/导入该主机公钥，或开启「同时信任本机连过的 SSH 服务器」开关后重试。',
+          7
+              when i.path == 'ssh open' &&
+                  data['cause'] == 'ssh_host_key_changed' =>
+            '目标服务器${data['host'] != null ? ' ${data['host']}${data['port'] != null ? ':${data['port']}' : ''}' : ''} 的主机公钥与受信任记录不一致（或已被撤销），已拦截连接以防冒充。请先通过可信渠道核实主机指纹，确认无误后再在知予桌面 App 更新受信任主机清单。',
           7 => '结果尚未确认，请查询原操作，不要重新提交或执行。',
           _ => '本次操作未完成。',
         },

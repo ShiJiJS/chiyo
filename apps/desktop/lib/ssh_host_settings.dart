@@ -87,10 +87,9 @@ class _SshHostSettingsState extends State<SshHostSettings> {
               ),
               const SizedBox(height: 18),
               const SettingsNotice(
-                '旧的未启动 SSH 申请将失效',
-                '替换主机记录后需要重新申请。已经运行的任务继续使用原快照，不会自动终止。',
+                '受信任主机公钥清单',
+                '确认后将使用这份清单中的主机公钥校验服务器身份。增删单台主机公钥不会作废其他无关服务器的已批准 SSH 授权。',
                 marginTop: 0,
-                warning: true,
               ),
             ],
           ),
@@ -110,7 +109,7 @@ class _SshHostSettingsState extends State<SshHostSettings> {
       );
       if (confirmed == true) {
         await widget.owner.configureSshKnownHosts(file.name, file.bytes);
-        if (mounted) setState(() => _message = '主机记录已确认，新的 SSH 申请将绑定这份快照。');
+        if (mounted) setState(() => _message = '受信任主机公钥清单已更新。');
       }
     } on Object {
       if (mounted) setState(() => _error = '未能导入主机记录。请检查文件内容和本机存储，原有确认记录保持不变。');
@@ -128,7 +127,7 @@ class _SshHostSettingsState extends State<SshHostSettings> {
         title: '清除 SSH 主机记录',
         onClose: () => Navigator.pop(context, false),
         body: const QuietNotice(
-          '清除后暂停接受新的 SSH 使用申请，旧的未启动申请失效。已启动任务不受影响。',
+          '清除后，如未开启「同时信任本机连过的 SSH 服务器」，新的 SSH 申请将被拒绝；已启动会话不受影响。',
           warning: true,
         ),
         actions: [
@@ -161,17 +160,41 @@ class _SshHostSettingsState extends State<SshHostSettings> {
     }
   }
 
+  Future<void> _setAllowLocal(bool value) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      await widget.owner.setSshAllowLocalKnownHosts(value);
+      if (mounted) {
+        setState(
+          () => _message = value
+              ? '已开启：连接 SSH 时将同时信任本机 ~/.ssh/known_hosts 中记录过的服务器。'
+              : '已关闭：仅使用上方知予保存的受信任主机公钥清单。',
+        );
+      }
+    } on Object {
+      if (mounted) setState(() => _error = '未能保存设置，请重试。');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final trust = widget.owner.sshKnownHosts;
+    final allowLocal = widget.owner.sshAllowLocalKnownHosts;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsRow(
-          '已确认的主机记录',
+          '受信任主机公钥清单',
           trust == null
-              ? '尚未确认。SSH 使用申请会被拒绝，其他凭据接收方式不受影响。'
-              : '${trust.name}\n确认于 ${trust.confirmedAt.toLocal().toString().split('.').first}',
+              ? '尚未导入清单。若未开启下方本机兼容开关，SSH 申请会被拒绝，其他凭据接收方式不受影响。'
+              : '${trust.name}\n更新于 ${trust.confirmedAt.toLocal().toString().split('.').first}',
           first: true,
           control: settingsAction(
             context,
@@ -180,11 +203,19 @@ class _SshHostSettingsState extends State<SshHostSettings> {
             primary: true,
           ),
         ),
+        SettingsRow(
+          '同时信任本机连过的 SSH 服务器',
+          '开启后，连接 SSH 时会同时参考本机 ~/.ssh/known_hosts 里你平时终端连过的服务器，无需逐台重复导入；仍保持严格主机公钥校验，且仅对当前电脑生效。',
+          control: Switch(
+            value: allowLocal,
+            onChanged: _busy ? null : _setAllowLocal,
+          ),
+        ),
         if (trust != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 18),
             child: SelectableText(
-              '${trust.sha256}\n快照 ${trust.id}',
+              '文件指纹 ${trust.sha256}',
               style: prototypeText(
                 context,
                 12,
@@ -195,8 +226,8 @@ class _SshHostSettingsState extends State<SshHostSettings> {
             ),
           ),
         const SettingsNotice(
-          '每次审批固定一份快照',
-          'SSH 使用严格主机校验、所选私钥和独立空配置，不会自动读取个人 known_hosts、配置或 ssh-agent。未知主机或主机密钥变化时直接失败；请通过可信来源核对后再替换记录。',
+          '严格主机公钥校验',
+          'SSH 连接始终启用严格主机校验：陌生主机或主机公钥变化时直接拦截；增删单台主机公钥不会影响其他无关服务器的已批准 SSH 授权。',
           icon: PrototypeIconGlyph.shield,
         ),
         if (trust != null)

@@ -732,6 +732,21 @@ class _EditorState extends State<_Editor> {
                   ),
                 ),
               ],
+            if (_type.id == 'server') ...[
+              const SizedBox(height: 18),
+              Container(
+                key: const ValueKey('server-known-hosts-hint'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: c.rail,
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Text(
+                  'SSH 主机公钥提示：若后续需要通过 chiyo ssh 连接这台服务器，保存后可在详情页点击「主机身份」粘贴该主机的 known_hosts 公钥、从本机 ~/.ssh/known_hosts 同步，或在「设置 → 插件 → 服务器 → SSH 主机信任」开启「同时信任本机连过的 SSH 服务器」。',
+                  style: libraryText(context, 12, color: c.muted, height: 1.7),
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             LibraryDirectorySelect(
               catalog: catalog,
