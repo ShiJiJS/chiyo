@@ -678,6 +678,7 @@ class SshSessionHost {
         'sessionId': id,
         'host': target.host,
         'port': target.port,
+        'authentication': target.authentication,
         'reason': session.closeReason,
         'phase': phase,
         'cause': switch (error) {

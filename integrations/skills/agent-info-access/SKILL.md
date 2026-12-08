@@ -18,8 +18,10 @@ App 管理资料和审批，CLI 查询、提案和使用获准内容。模板格
 | 用户给文件，要求新增或更新资料 | 读[来源整理与文件例子](references/information-file-intake.md)，查 `directories list`、`catalog list`、`credentials list`，再查 `templates list/show/examples` |
 | 阅读已保存的普通字段 | 从 `catalog list` 选准确资料与字段，用 `access request`；等待原申请后 `access read` |
 | 读取或上传已保存的普通附件 | 读[普通附件](references/information-files.md)，用 `access request` 申请 file 字段，获准后 `files fetch/status/release` |
-| 持续 SSH、保留目录环境、安装确认或 sudo | 读[SSH 持续交互](references/ssh-sessions.md)，使用 `ssh request/open/run/input/credential` |
-| 密码、Token、私钥用于登录或程序 | 读[凭据使用](references/credential-use.md)，先确定真正目的地，再查 `doctor`，使用 `fill` 或 `exec` |
+| SSH 远程连接（持续终端 / 单次命令 / sudo） | 读[SSH 持续交互](references/ssh-sessions.md)，使用 `chiyo ssh`（零远端依赖，支持 `~/.ssh/config`、跳板机与 `sudo -S -p`） |
+| 本地命令行工具（`gh` / `aws` / `curl` / `ssh -i` 等） | 读[凭据使用](references/credential-use.md)，使用 `chiyo exec`（`--via env / file / stdin`） |
+| 桌面图形界面软件或浏览器密码框 | 读[凭据使用](references/credential-use.md)，先查 `doctor`，使用 `chiyo fill`（黑框终端请改用 `chiyo ssh` / `chiyo exec`） |
+| 自动通道均不可行时的兜底（仅字符串凭据） | 向用户说明自动通道受阻原因，询问是否走一次高门槛审批（`chiyo credentials reveal request`）读取密码原文；私钥文件不可读原文 |
 | 继续旧版整理任务 | 按下方兼容说明使用原聊天的旧协议；不要换聊天继承批准 |
 
 ## 整理和提交

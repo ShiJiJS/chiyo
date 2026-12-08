@@ -62,10 +62,13 @@ class ChiyoCommandLine {
     credentials.addOption('directory', help: '目录 ID。');
     credentials.addOption('cursor', help: '上一页返回的游标。');
     credentials.addOption('limit', defaultsTo: '20', help: '每页 1–100 条。');
-    _command('credentials reveal', '直接使用无法完成时，另行申请读取密码原文。');
+    _command(
+      'credentials reveal',
+      '当 ssh/exec/fill 自动通道均不可行时，对字符串凭据另行发起高门槛审批读取原文（私钥文件不可读原文）。',
+    );
     final reveal = _command(
       'credentials reveal request',
-      '说明无法直接使用的原因；批准后原文会进入聊天。',
+      '仅支持字符串凭据：向用户说明自动通道不可用的原因；批准后原文会进入聊天。',
     );
     _credential(reveal);
     _operation(reveal);
@@ -175,8 +178,11 @@ class ChiyoCommandLine {
       'browser',
       help: '本机 Chrome 控制地址，例如 http://127.0.0.1:9222。',
     );
-    _command('fill', '申请并执行指定网页表单或本机密码框填写。');
-    final targets = _command('fill targets', '发现指定应用的原生后台密码框，不读取值或改变焦点。');
+    _command('fill', '申请并执行指定网页表单或桌面图形软件原生密码框填写（普通黑框终端请改用 ssh 或 exec）。');
+    final targets = _command(
+      'fill targets',
+      '发现桌面图形应用的原生后台密码框（不适用于黑框终端），不读取值或改变焦点。',
+    );
     targets.addOption('via', allowed: ['native']);
     targets.addOption('app', help: '应用过滤条件；Mac bundle ID 或 Windows 程序完整路径。');
     targets.addOption('window', help: '同一 helper 返回的不透明窗口 ID。');

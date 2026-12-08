@@ -12,15 +12,15 @@ chiyo proposals check --help
 
 ## 当前聊天
 
-宿主已经提供本聊天的 `CHIYO_CONTEXT` 时直接复用；普通终端或其他 Agent 没有配置时自动建立未授权聊天：
+`chiyo` CLI 仅连接本机运行中的知予（Chiyo）桌面 App（由 App 在私有连接目录发布回环入口 `app-endpoint.json`）；未启动桌面 App 时返回 `app_not_running`（退出码 `3`）。需要访问知予且当前调用链尚无会话令牌时，直接向 App 申请轻量 `sessionToken`：
 
 ```sh
-chiyo chat start --agent "Example Agent" --id ACTUAL_CHAT_ID --label "核对 NAS 应用" --context-out /absolute/private-chat/context.json --json
+chiyo chat start --agent "Example Agent" --label "核对 NAS 应用" --json
 ```
 
-后续调用通过本聊天环境的 `CHIYO_CONTEXT` 指向调用方刚指定的私有文件。也可按根帮助使用独立 stdin 传私有引用。配置固定原资料库和执行设备，不按公开聊天 ID 恢复许可，不因 App 模式切换或断网换库。创建不会覆盖旧文件或修改一般目录权限，普通 CLI 退出不等于聊天结束；任务实际结束使用 `chat end`。Codex hooks 是可选的宿主生命周期适配，不是普通 CLI 的依赖。
+后续命令通过环境变量 `CHIYO_SESSION_TOKEN` 或 `--session TOKEN` 传递该 `sessionToken`；不再读写本地 `context.json` 文件或 `CHIYO_CONTEXT` 环境变量，也无需特定宿主 hooks。本地模式下由 App 直接操作本地库并审批；服务器同步模式下仍由 CLI 连接本机 App，再由 App 经已认证 Owner 连接转发给同步服务器（支持跨设备审批），而附件下载、SSH、凭据填写与程序执行均在发起命令的本机完成。普通 CLI 退出不等于聊天结束；任务实际结束使用 `chiyo chat end`。
 
-`connection show` / `chat show` 展示当前库、审批位置、执行设备和状态，不打印私密证明。隔离运行可在 `chat start` 使用 `--connection` 指定准确的设备配置；默认发现只读取 App 已准备的当前连接。
+`connection show` / `chat show` 展示当前库、模式、审批位置、执行设备和状态，不打印私密证明。
 
 ## 用模板准备凭据申请
 
@@ -49,14 +49,14 @@ chiyo exec request --input request.json --json
 | 读取普通字段 | `access request --item ID --field ID --purpose TEXT`，等待原申请获批后 `access read --request ID --item ID --field ID`；多字段用 `--input` |
 | 领取普通附件 | 同样申请 file 字段，再 `files fetch --request ID --item ID --field ID`；使用返回的本机路径，用完 `files release --delivery ID` |
 | 填写网页密码框 | `fill request --via ego\|chrome`，提供具体页面、表单和字段；获批后 `fill run --request ID`，正常页面操作另行确认是否登录 |
-| 填写前台应用密码框 | `fill request --via focus` 捕获实际应用，获批后 `fill run`；由本机系统权限和实际控件决定是否可用 |
-| 原生后台填写 | `fill targets --via native --app APP_ID` 取得目标，再 `fill request --via native --target TARGET_ID --credential ID --purpose TEXT`；获批后沿用 `fill run`，setter 接受不等于登录成功 |
-| 持续 SSH、普通确认与 sudo | `ssh request/open/run/input/status/output`；sudo 独立 `ssh credential request/use`，详见[随包 SSH 指引](../integrations/codex/skills/agent-info-access/references/ssh-sessions.md) |
-| 将凭据交给业务程序 | `exec request` 声明程序、参数、目录和 stdin／env／file 接收方式，获批后 `exec run --request ID`；多凭据用 `--input`，不用中间别名 |
-| 单独读取凭据原文 | 直接使用无法完成时 `credentials reveal request` 说明原因，用户另行批准后 `credentials reveal read`；不得从填写自动降级 |
+| 填写前台应用密码框 | `fill request --via focus` 捕获实际应用，获批后 `fill run`；仅适用于带原生密码框的桌面图形软件（普通黑框终端请改用 `ssh` 或 `exec`） |
+| 原生后台填写 | `fill targets --via native --app APP_ID` 取得目标，再 `fill request --via native --target TARGET_ID --credential ID --purpose TEXT`；获批后沿用 `fill run`（不适用于黑框终端，setter 接受不等于登录成功） |
+| SSH 远程连接（持续终端 / 单次命令 / sudo） | `ssh request/open/run/input/status/output`（零远端依赖，兼容 `~/.ssh/config`、跳板机、`keyboard-interactive` 与 `sudo -S -p`）；`sudo` 独立 `ssh credential request` 后配 `ssh run --sudo-request`，详见[随包 SSH 指引](../integrations/skills/agent-info-access/references/ssh-sessions.md) |
+| 将凭据交给本机任意 CLI 工具 | `exec request` 声明程序路径、参数、目录和 stdin／env／file 接收方式，获批后 `exec run --request ID`（不冻结二进制 SHA-256、默认继承常规系统环境变量；多凭据用 `--input`） |
+| 单独读取密码原文（兜底） | 当 `ssh`/`exec`/`fill` 自动通道均不可行且凭据为字符串类型时，向用户说明原因并经同意后 `credentials reveal request` 申请，获批后 `credentials reveal read`；私钥文件不支持读原文 |
 | 核对能力与原记录 | `doctor`；`requests list/show/wait`；`proposals list/show`；`operations list/show/retry` |
 
-上表是流程索引；具体必填参数和业务 JSON 格式以各级 `--help`、动态模板和[同版本 Skill](../integrations/codex/skills/agent-info-access/SKILL.md)为准。填写／程序计划见[凭据说明](../integrations/codex/skills/agent-info-access/references/credential-use.md)，附件见[领取说明](../integrations/codex/skills/agent-info-access/references/information-files.md)。提案预检不入库；同一提案整体保存。使用申请可部分批准，但某次执行所需的各项必须全部有效。
+上表是流程索引；具体必填参数和业务 JSON 格式以各级 `--help`、动态模板和[同版本 Skill](../integrations/skills/agent-info-access/SKILL.md)为准。填写／程序计划见[凭据说明](../integrations/skills/agent-info-access/references/credential-use.md)，附件见[领取说明](../integrations/skills/agent-info-access/references/information-files.md)。提案预检不入库；同一提案整体保存。使用申请可部分批准，但某次执行所需的各项必须全部有效。
 
 ## 输出、分页和恢复
 
@@ -113,11 +113,11 @@ App 运行后发送 `{"command":"plugin-list"}` 或 `{"command":"template-list"}
 
 新建文件提案须给稳定`operationId`，不确定时先用`import-status`按此编号核对；CLI另报上传编号时用`import-file-status`查询原文收件情况。提案待审批、已批准待引用与真正入库分别报告。用户可预览待审原文，批准时原文、资料、版本与回执一起保存。已有资料文件修改另核对`information-file-update.v1`，按动态`fileUpdateExamples`走`update-submit`：在`update`中给准确itemId、baseVersion及attachments；新文件绑定templateField所指的声明文件字段，已有附件加版本指定现有文件字段fieldId（包括旧的额外附件）。只补历史时currentVersion为null，原当前选择不变。只补文件可省略templateId和values，无关正文保持；完整模板修改则对已有文件提供`{"retain":true}`，其他values仍完整。修改的稳定operationId可用`update-status`查询，发生冲突要重新核对原资料并审批。
 
-## 登记已准备好的 Codex 运行包
+## 登记运行包（`schemaVersion: 3`）
 
-正式个人 Skill 从系统默认的公开 `integration.json` 定位同版本运行包。安装者核对准备好的目录后，可显式运行同包 `info-prepare-codex --register-existing <运行包目录>`。支持交付包的 `template/` 或准备后的 `skills/agent-info-access/`，schema2要求chiyo、旧兼容入口、hook、worker四个程序及完整说明齐全；登记只保存公开路径、大小和摘要，不建立会话、不编辑 Codex 配置，也不授予 hooks 信任。常规准备命令仍只向新目录输出，不自动登记。
+个人 Skill 从系统默认的公开 `integration.json` 定位同版本运行包。安装者核对完整交付目录后，可显式运行同包 `chiyo runtime register <运行包目录>`。`schemaVersion: 3` 仅登记通用 `chiyo`（Windows 为 `chiyo.exe`）、`info-runtime-worker` 与随包说明的路径、字节数和 SHA-256 摘要，不包含任何宿主专属二进制或 hooks，也不建立会话或修改宿主配置。
 
-Mac 描述位于 `~/Library/Application Support/AgentInfo/codex/integration.json`，Windows 位于 `%LOCALAPPDATA%/AgentInfo/Codex/integration.json`。更新运行包须重新核对和登记，不能把旧描述当作新版已就绪。当前登记与定位的故障检查在 Mac 上运行；未据此宣称 Windows 原生安装验收通过。
+Mac 默认描述位于 `~/Library/Application Support/Chiyo/cli/integration.json`，Windows 位于 `%LOCALAPPDATA%/Chiyo/CLI/integration.json`。更新运行包须重新核对和登记，不能把旧描述当作新版已就绪。
 
 ## 同批资料与提案引用
 
@@ -298,39 +298,16 @@ CLI 在发送带编号的请求前检查服务能力，旧服务返回 `unsuppor
 
 用户在“录入提案”中查看修改前后信息和公开描述，明确确认或拒绝。状态为 `confirmed`、`rejected` 或 `conflicted`；版本冲突不会覆盖当前资料。冲突后根据当前目录版本和用户要求重新准备提案，避免自动重提。用户确认修正后，仍有效的原字段授权可读取最新值。确认操作可安全重试，不会重复增加版本或历史。
 
-## 凭据使用（协议v2）
+## 凭据使用（通用程序与原文兜底）
 
-先查询`capabilities`；新版CLI的request-use/run-use/operation-status省略协议版本时按2处理，必须共同支持`credential-use-reuse.v1`。旧服务返回unsupported_capability，不能静默降级或重提单次申请。其他查询可按执行事实返回原版本。旧v1记录与明确的v1调用保留一次尝试，不能升级旧许可；这不是用户的单次/多次模式开关。
+知予已淘汰旧版写死工具精确小版本号的固定接收器，将凭据交付统一收束为三大类能力：
+- **SSH 专用（`chiyo ssh`）**：持续交互终端与单次 SSH 命令统一入口，支持密码（含守卫版 `keyboard-interactive`）、无口令私钥与 `sudo -S -p` 单次喂密，零远端 Python/Bash 依赖；
+- **通用命令行（`chiyo exec`）**：面向电脑上任意其他 CLI 工具（如 `gh`、`aws`、`curl`、`psql`、单次 `ssh -i`），统一通过 `program_stdin`、`program_env`、`program_file` 注入，不冻结程序 SHA-256 哈希，默认继承常规系统环境变量（自动剥离知予内部变量）；
+- **桌面与网页密码框（`chiyo fill`）**：面向带原生密码框的桌面图形软件及浏览器表单（普通黑框终端请改用 `chiyo ssh` 或 `chiyo exec`）。
 
-先查看 `supportedCredentialReceivers`。`gh_token`、`ssh_identity`、`aws_shared_credentials` 保留既有工具约束；`program_stdin`、`program_env`、`program_file` 支持用户批准的其他程序，且只接受协议2。程序、CLI、worker整包匹配；直接使用只把凭据交给CLI创建的子进程，不修改Agent当前shell或全局环境。三种通用接收方式的填写示例见[随包使用说明](../integrations/codex/skills/agent-info-access/references/credential-use.md)。
+详细命令行示例与边界说明见[随包凭据使用说明](../integrations/skills/agent-info-access/references/credential-use.md)与[SSH 持续交互说明](../integrations/skills/agent-info-access/references/ssh-sessions.md)。
 
-查询credential-catalog选择相关凭据及固定版本，然后在现有私密会话提交一次申请。以下ID与绝对路径需替换为当前实际结果，普通字段可用readFields同时申请：
-
-```json
-{"protocolVersion":2,"command":"request-use","purpose":"查看技能仓库信息","credentials":[{"alias":"github_token","credentialId":"CREDENTIAL_ID","version":1}],"launch":{"receiver":"gh_token","executable":"C:/Program Files/GitHub CLI/gh.exe","argv":["repo","view","northstar/agent-skills"],"cwd":"C:/Work/northstar","env":{"GH_TOKEN":{"secret":"github_token"}}}}
-```
-
-首条launch供用户理解用途。通过原requestId查询status/wait，用户批准不会自动执行。credentialUse.approved及当前state为available时，使用授权默认2小时，可选2/4/8/24小时；SSH还可由用户选择“本聊天内不限时”，期间每个操作独立提交完整launch和唯一operationId，不逐命令再审批；普通字段独立默认2小时，可选2/4/8/24小时。复用不续期，新增未批凭据或使用方式需要新申请。
-
-```json
-{"protocolVersion":2,"command":"run-use","requestId":"REQUEST_ID","operationId":"repo-check-01","launch":{"receiver":"gh_token","executable":"C:/Program Files/GitHub CLI/gh.exe","argv":["repo","view","northstar/agent-skills"],"cwd":"C:/Work/northstar","env":{"GH_TOKEN":{"secret":"github_token"}}}}
-{"command":"execution-status","executionId":"EXECUTION_ID"}
-{"command":"execution-output","executionId":"EXECUTION_ID","cursor":0,"limit":16}
-```
-
-同一私密会话的同operationId和完整内容重试只返回原事实；换内容为operation_conflict，不会再次交付材料。响应丢失时复制原run-use对象，仅把command改为operation-status，按原ID/原内容查询。unknown不代表未运行，不自动改ID重做。明确失败只属于本次操作，不消费整个授权；修正并核查原因后，可在仍有效的批准范围内明确提交新ID和新命令。
-
-accepted只表示登记操作；根据processStarted、executionState、实际exitCode和独立cleanupState判断运行结果。每次执行冻结自己的程序身份/参数/目录/注入计划，材料及Job独立。撤销、到期、轮换、停用、删除、会话结束及重启拒绝新操作，已运行任务继续；某任务退出只清理自己的材料。cleanup-use按原executionId重试清理，不能当作重新运行。重启保留未知结果但不恢复许可。
-
-Typed env/argv对象才产生注入：GH_TOKEN接收`{"secret":"alias"}`；SSH的-i后独立参数`{"file":"alias"}`接收临时路径；AWS_SHARED_CREDENTIALS_FILE接收`{"file":"alias"}`路径。通用方式分别使用 `launch.stdin:{"secret":"alias"}`、显式环境变量中的 `{"secret":"alias"}`，或参数/环境变量中的 `{"file":"alias"}`；普通文本占位符不替换。批准后程序身份、接收方式及凭据放置位置固定。stdin按原UTF-8字节交付后关闭，不自动加换行，也不能据此认为SSH会读取它作为登录密码。
-
-密码框填写需要 `credential-focused-fill.v1` 和 `credential-focused-target.v1`，以及本机App的填写模块和必要系统权限。服务器模式下，本机App必须运行并连接同一服务器；CLI自动发现它的私有填写入口，由NAS审批、本机App核对目标并填写。App缺失或连接不匹配时明确拒绝，不能把服务器具有其他凭据能力当作支持本机填写。密码框填写不需要把用户管理Token交给CLI。
-
-直接使用不可行时，另行提交 `request-reveal`，包含 `protocolVersion:2`、`credentialId`、`version`、`purpose` 和 `fallbackReason`。用户明确批准“AI读取凭据原文”后，才可用 `read-reveal`（`protocolVersion:2`、`requestId`、唯一 `operationId`）取得字符串凭据；原文将进入聊天。原有使用许可不能代替这次批准，文件凭据不支持此入口。相同读取操作不能重复交付；撤销不能删除已经交付的原文。
-
-输出在执行宿主内存有界保留、base64按流/序号分页；已知凭据直接回显在保留前遮挡，但不保证编码、截图或外部文件安全。输出不可用不代表执行失败。通用CLI需保持进程接续；Codex由持续宿主跨单命令进程保管，结束/缓存淘汰后不恢复输出。CLI的stdin EOF不结束共享会话。
-
-完整协议、兼容和边界见[协议v2](design/runtime-protocol-v2.md)，Agent流程见[随包凭据使用说明](../integrations/codex/skills/agent-info-access/references/credential-use.md)。
+当以上自动通道均不可行且目标凭据为**字符串类型**时，Agent 须先向用户说明原因，经同意后另行提交 `chiyo credentials reveal request`；用户明确批准「AI 读取凭据原文」后，再用 `chiyo credentials reveal read` 领取原文（原文将进入当前聊天）。原有使用许可不包含原文读取许可，**文件类型凭据（如 SSH 私钥）不允许读取原文**。相同读取操作编号不能重复交付；撤销不能追回已披露内容。
 
 ## 平台相关的本机焦点填充
 

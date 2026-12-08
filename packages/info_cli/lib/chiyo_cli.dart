@@ -619,11 +619,23 @@ class ChiyoCli {
       case 'fill request':
         return _requestFill(i);
       case 'fill targets':
-        return _batchClient.execute(_sessionSecret, {
+        final appId = _required(i, 'app');
+        final response = await _batchClient.execute(_sessionSecret, {
           'command': 'native-targets',
-          'appId': _required(i, 'app'),
+          'appId': appId,
           if (o['window'] != null) 'windowId': o['window'],
         });
+        if (response['status'] == 'ok' &&
+            response['targets'] is List &&
+            (response['targets'] as List).isEmpty &&
+            isTerminalFillApp(appId)) {
+          return {
+            ...response,
+            'hint':
+                '未发现原生密码框：普通黑框终端（Terminal / PowerShell / Windows Terminal / iTerm2）请改用 chiyo ssh 或 chiyo exec；若所有自动通道均不可用且凭据为字符串密码，可向用户说明并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。',
+          };
+        }
+        return response;
       case 'fill run':
         return _runFill(i);
       case 'exec request':
@@ -949,53 +961,33 @@ class ChiyoCli {
       },
     };
     if (failure != null) {
+      final viaOption = i.options.options.contains('via')
+          ? i.options['via'] as String?
+          : null;
+      final appOption = i.options.options.contains('app')
+          ? i.options['app'] as String?
+          : null;
+      final guidance = chiyoProtocolFailureGuidance(
+        commandPath: i.path,
+        code: code,
+        exitCode: failure,
+        data: data,
+        viaOption: viaOption,
+        appOption: appOption,
+      );
       return _failure(
         code,
-        switch (failure) {
-          2 when code == 'unsupported_target' && i.options['via'] == 'native' =>
-            '这个控件暂不支持后台填写。',
-          2 when code == 'input_rejected' && i.path.startsWith('fill ') =>
-            '该控件拒绝了本次填写。',
-          2 => '内容或参数未通过检查；请查看返回的字段说明。',
-          3 when code == 'access_denied' =>
-            '系统未允许访问填写目标。请在 App「设置 → 凭据填写」检查系统权限，再重新检查目标。',
-          3 when code == 'browser_unavailable' =>
-            '指定浏览器不可用；请检查浏览器控制入口、实例和页面，再重新检查目标。',
-          3 when code == 'receiver_not_ready' && i.path.startsWith('ssh ') =>
-            '尚未配置受信任的 SSH 主机公钥清单。请在知予桌面 App 的「设置 → 插件 → 服务器 → SSH 主机信任」中导入或粘贴主机公钥，或开启「同时信任本机连过的 SSH 服务器」开关后再重试。',
-          3 => '当前聊天、连接或所需能力不可用；请检查连接和软件版本。',
-          4 => '本次操作没有有效批准；请查看原申请状态。',
-          5
-              when i.path.startsWith('fill ') &&
-                  {
-                    'target_unavailable',
-                    'destination_changed',
-                  }.contains(code) =>
-            '原来的输入框已失效，请重新选择并申请。',
-          5 => '本次交付未完成，请查看原操作和清理状态。',
-          8 => '内容或版本已变化；请核对原记录，不要直接重复提交。',
-          7
-              when i.path == 'ssh open' &&
-                  data['cause'] == 'ssh_login_challenge_repeated' =>
-            'SSH 登录需要二次验证或多次交互问答（如 2FA 验证码或改密），已安全拒答且未继续发送密码。',
-          7
-              when i.path == 'ssh open' &&
-                  data['cause'] == 'ssh_login_challenge_unsupported' =>
-            'SSH 登录遇到非标准密码提示（如验证码、私钥口令或改密），需要人工交互；已安全拒答且未发送密码。',
-          7
-              when i.path == 'ssh open' &&
-                  data['cause'] == 'ssh_host_unknown' =>
-            '未在受信任主机清单中找到目标服务器${data['host'] != null ? ' ${data['host']}${data['port'] != null ? ':${data['port']}' : ''}' : ''} 的主机公钥（unknown host）。请在知予桌面 App 的「服务器详情 → 主机身份」或「设置 → 插件 → 服务器 → SSH 主机信任」中粘贴/导入该主机公钥，或开启「同时信任本机连过的 SSH 服务器」开关后重试。',
-          7
-              when i.path == 'ssh open' &&
-                  data['cause'] == 'ssh_host_key_changed' =>
-            '目标服务器${data['host'] != null ? ' ${data['host']}${data['port'] != null ? ':${data['port']}' : ''}' : ''} 的主机公钥与受信任记录不一致（或已被撤销），已拦截连接以防冒充。请先通过可信渠道核实主机指纹，确认无误后再在知予桌面 App 更新受信任主机清单。',
-          7 => '结果尚未确认，请查询原操作，不要重新提交或执行。',
-          _ => '本次操作未完成。',
-        },
+        chiyoProtocolFailureMessage(
+          commandPath: i.path,
+          code: code,
+          exitCode: failure,
+          data: data,
+          viaOption: viaOption,
+          appOption: appOption,
+        ),
         failure,
         i.json,
-        data: data,
+        data: guidance.isEmpty ? data : {...data, ...guidance},
       );
     }
     if (data['waitTimedOut'] == true) {
@@ -1062,7 +1054,24 @@ class ChiyoCli {
             'prepare_failed',
           }.contains(state) ||
           state == 'exited' && data['exitCode'] != 0) {
-        return _failure(code, '本次执行未完成，请查看原操作记录。', 5, i.json, data: data);
+        final message = i.path == 'fill run'
+            ? '本次填写未完成，请查看原操作记录；若目标确实无法自动填写且凭据为字符串密码，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。'
+            : i.path == 'exec run'
+            ? '本次程序执行未完成，请查看原操作记录和命令输出；若自动注入确实不可行且凭据为字符串类型，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。'
+            : '本次执行未完成，请查看原操作记录。';
+        final enriched = i.path == 'fill run'
+            ? {
+                ...data,
+                'revealEligible': true,
+                'hint': '请先核对原操作记录；若自动填表确实不可行，可询问用户是否申请 chiyo credentials reveal 读取字符串密码。',
+              }
+            : i.path == 'exec run'
+            ? {
+                ...data,
+                'hint': '请先核对原操作记录与命令输出；若自动注入不可行且凭据为字符串类型，可询问用户是否申请 chiyo credentials reveal（私钥文件不支持读取原文）。',
+              }
+            : data;
+        return _failure(code, message, 5, i.json, data: enriched);
       }
     }
     if (!{
@@ -1104,4 +1113,177 @@ class ChiyoCli {
     }
     return _success(data, i);
   }
+}
+
+/// Identifies common plain-text terminal emulators that do not expose a native
+/// OS password input control for `chiyo fill`.
+bool isTerminalFillApp(String? appId) {
+  if (appId == null || appId.trim().isEmpty) return false;
+  final normalized = appId.trim().toLowerCase().replaceAll('\\', '/');
+  final basename = normalized.split('/').last;
+  const terminalBundleIds = {
+    'com.apple.terminal',
+    'com.googlecode.iterm2',
+    'dev.warp.warp-stable',
+    'com.github.wez.wezterm',
+    'org.alacritty',
+    'io.alacritty',
+    'net.kovidgoyal.kitty',
+    'com.mitchellh.ghostty',
+    'co.zeit.hyper',
+  };
+  if (terminalBundleIds.contains(normalized)) return true;
+  const terminalExecutables = {
+    'wt.exe',
+    'windowsterminal.exe',
+    'cmd.exe',
+    'powershell.exe',
+    'pwsh.exe',
+    'conhost.exe',
+    'mintty.exe',
+    'wezterm-gui.exe',
+    'alacritty.exe',
+    'warp.exe',
+    'tabby.exe',
+    'hyper.exe',
+    'terminal',
+    'iterm2',
+  };
+  return terminalExecutables.contains(basename);
+}
+
+/// Returns structured next-step guidance (`revealEligible` and `hint`) for
+/// constrained/failed credential flows without mutating protocol status codes.
+Map<String, Object?> chiyoProtocolFailureGuidance({
+  required String commandPath,
+  required String code,
+  required int exitCode,
+  Map<String, dynamic> data = const {},
+  String? viaOption,
+  String? appOption,
+}) {
+  if (commandPath == 'credentials reveal request' &&
+      code == 'invalid_reference') {
+    return const {
+      'revealEligible': false,
+      'hint':
+          '仅已勾选「允许 AI 发现并申请使用」的字符串凭据支持高门槛原文读取；文件类型凭据（如 SSH 私钥）请改用 chiyo ssh --auth publickey 或 chiyo exec --via file。',
+    };
+  }
+  if (commandPath.startsWith('fill ')) {
+    if (code == 'unsupported_target') {
+      return {
+        'revealEligible': true,
+        'hint': isTerminalFillApp(appOption)
+            ? '普通黑框终端请改用 chiyo ssh 或 chiyo exec；若所有自动通道均不可用，可询问用户是否申请 chiyo credentials reveal 读取字符串密码。'
+            : '仅支持标准原生密码输入框（黑框终端改用 chiyo ssh/exec，网页改用 --via chrome/ego）；若自动路径均不可行，可询问用户是否申请 chiyo credentials reveal 读取字符串密码。',
+      };
+    }
+    if (code == 'access_denied') {
+      return const {
+        'revealEligible': true,
+        'hint':
+            '请在 macOS「系统设置 → 隐私与安全性 → 辅助功能」或 Windows 权限设置及 App「设置 → 凭据填写」中授权后重试；若无法授权，可询问用户是否申请 chiyo credentials reveal 读取字符串密码。',
+      };
+    }
+    if (code == 'browser_unavailable' || code == 'input_rejected') {
+      return const {
+        'revealEligible': true,
+        'hint':
+            '若重试仍失败且无其他自动通道，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取字符串密码。',
+      };
+    }
+  }
+  if (commandPath == 'ssh open' && exitCode == 7) {
+    final cause = data['cause'];
+    final isPublicKey = data['authentication'] == 'publickey';
+    if (cause == 'ssh_login_challenge_repeated' ||
+        cause == 'ssh_login_challenge_unsupported' ||
+        cause == 'remote_capability_unavailable') {
+      return isPublicKey
+          ? const {
+              'revealEligible': false,
+              'hint':
+                  '私钥（文件类型凭据）不支持读取原文；请确认私钥无口令、远端 authorized_keys 配置正确，或尝试 chiyo exec --via file 配合 ssh -i。',
+            }
+          : const {
+              'revealEligible': true,
+              'hint':
+                  '当前 SSH 自动密码通道受阻；可向用户说明原因并询问是否发起 chiyo credentials reveal request 高门槛审批读取密码原文。',
+            };
+    }
+  }
+  return const {};
+}
+
+/// Formats actionable Chinese guidance for protocol failures; shared by
+/// [ChiyoCli] and unit tests.
+String chiyoProtocolFailureMessage({
+  required String commandPath,
+  required String code,
+  required int exitCode,
+  Map<String, dynamic> data = const {},
+  String? viaOption,
+  String? appOption,
+}) {
+  final isPublicKey = data['authentication'] == 'publickey';
+  return switch (exitCode) {
+    2 when commandPath == 'credentials reveal request' && code == 'invalid_reference' =>
+      '该凭据不支持读取原文（仅已勾选「允许 AI 发现并申请使用」的字符串凭据支持高门槛原文读取；文件类型凭据如 SSH 私钥不允许读取原文，请改用 chiyo ssh --auth publickey 或 chiyo exec --via file）。',
+    2 when code == 'unsupported_target' && commandPath.startsWith('fill ') =>
+      isTerminalFillApp(appOption)
+          ? '普通命令行终端（Terminal / PowerShell / Windows Terminal / iTerm2 等）没有系统原生密码框，不能用 chiyo fill 填写。请改用 chiyo ssh（远程 SSH 登录与 sudo）或 chiyo exec（本地命令行工具）；若所有自动通道均不可用且凭据为字符串密码，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。'
+          : viaOption == 'focus'
+          ? '当前前台窗口没有可识别的系统原生密码输入框（普通黑框终端请改用 chiyo ssh 或 chiyo exec，网页请改用 --via chrome / ego）。若所有自动通道均不可用且凭据为字符串密码，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。'
+          : '这个控件暂不支持后台填写（仅支持标准原生密码输入框；普通黑框终端请改用 chiyo ssh 或 chiyo exec，网页请改用 --via chrome / ego）。若所有自动通道均不可用且凭据为字符串密码，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。',
+    2 when code == 'desktop_locked' && commandPath.startsWith('fill ') =>
+      '当前桌面处于锁屏状态，无法执行凭据填写；请解锁桌面后重试。',
+    2
+        when {'focus_changed', 'application_changed'}.contains(code) &&
+            commandPath.startsWith('fill ') =>
+      '前台窗口或密码框焦点已变化，已安全中止填写；请重新确认目标密码框后再试。',
+    2 when code == 'modifier_active' && commandPath.startsWith('fill ') =>
+      '检测到修饰键正被按下，已安全中止填写；请松开按键后重试。',
+    2 when code == 'input_rejected' && commandPath.startsWith('fill ') =>
+      '该控件拒绝了本次填写。若重试仍失败且没有其他自动通道可用，对于字符串密码凭据可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。',
+    2 => '内容或参数未通过检查；请查看返回的字段说明。',
+    3 when code == 'access_denied' =>
+      '系统未允许访问填写目标（macOS 请在「系统设置 → 隐私与安全性 → 辅助功能」开启知予权限；Windows 请检查目标窗口是否处于更高权限）。请先在 App「设置 → 凭据填写」检查系统权限后重试；若无法授权且凭据为字符串密码，可向用户说明并询问是否申请 chiyo credentials reveal 读取原文。',
+    3 when code == 'browser_unavailable' =>
+      '指定浏览器不可用；请检查浏览器控制入口、实例和页面，再重新检查目标。若自动填表确实不可行且凭据为字符串密码，可询问用户是否申请 chiyo credentials reveal 读取原文。',
+    3 when code == 'receiver_not_ready' && commandPath.startsWith('ssh ') =>
+      '尚未配置受信任的 SSH 主机公钥清单。请在知予桌面 App 的「设置 → 插件 → 服务器 → SSH 主机信任」中导入或粘贴主机公钥，或开启「同时信任本机连过的 SSH 服务器」开关后再重试。',
+    3 => '当前聊天、连接或所需能力不可用；请检查连接和软件版本。',
+    4 => '本次操作没有有效批准；请查看原申请状态。',
+    5
+        when commandPath.startsWith('fill ') &&
+            {'target_unavailable', 'destination_changed'}.contains(code) =>
+      '原来的输入框已失效，请重新选择并申请。',
+    5 => '本次交付未完成，请查看原操作和清理状态。',
+    8 => '内容或版本已变化；请核对原记录，不要直接重复提交。',
+    7
+        when commandPath == 'ssh open' &&
+            data['cause'] == 'ssh_login_challenge_repeated' =>
+      isPublicKey
+          ? 'SSH 私钥登录遇到二次验证或多次交互问答，已安全拒答。私钥为文件类型凭据，不支持通过 credentials reveal 读取原文；请检查服务器认证策略或由人工在客户端完成验证。'
+          : 'SSH 登录需要二次验证或多次交互问答（如 2FA 验证码或改密），已安全拒答且未继续发送密码。若需改用兜底方式，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取密码原文（私钥文件不支持读取原文）。',
+    7
+        when commandPath == 'ssh open' &&
+            data['cause'] == 'ssh_login_challenge_unsupported' =>
+      isPublicKey
+          ? 'SSH 私钥登录遇到私钥口令或额外交互提示，已安全拒答。请确认保存的是无口令私钥，或尝试 chiyo exec --via file；私钥为文件类型凭据，不支持通过 credentials reveal 读取原文。'
+          : 'SSH 登录遇到非标准密码提示（如验证码、私钥口令或改密），需要人工交互；已安全拒答且未发送密码。若所有自动通道均不可用，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取密码原文（私钥文件不支持读取原文）。',
+    7
+        when commandPath == 'ssh open' &&
+            data['cause'] == 'remote_capability_unavailable' =>
+      isPublicKey
+          ? 'SSH 私钥会话握手未就绪（可能因网络断开、私钥被拒或私钥带口令）。请先核对主机、端口、用户名、远端 authorized_keys 与无口令私钥，也可尝试单次 chiyo exec --via file；私钥为文件类型凭据，不支持读取原文。'
+          : 'SSH 会话握手未就绪（可能因网络断开、认证失败或目标拒绝连接）。请先核对主机、端口、用户名与凭据；若所有自动通道均不可用且凭据为字符串密码，可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。',
+    7 when commandPath == 'ssh open' && data['cause'] == 'ssh_host_unknown' =>
+      '未在受信任主机清单中找到目标服务器${data['host'] != null ? ' ${data['host']}${data['port'] != null ? ':${data['port']}' : ''}' : ''} 的主机公钥（unknown host）。请在知予桌面 App 的「服务器详情 → 主机身份」或「设置 → 插件 → 服务器 → SSH 主机信任」中粘贴/导入该主机公钥，或开启「同时信任本机连过的 SSH 服务器」开关后重试。',
+    7 when commandPath == 'ssh open' && data['cause'] == 'ssh_host_key_changed' =>
+      '目标服务器${data['host'] != null ? ' ${data['host']}${data['port'] != null ? ':${data['port']}' : ''}' : ''} 的主机公钥与受信任记录不一致（或已被撤销），已拦截连接以防冒充。请先通过可信渠道核实主机指纹，确认无误后再在知予桌面 App 更新受信任主机清单。',
+    7 => '结果尚未确认，请查询原操作，不要重新提交或执行。',
+    _ => '本次操作未完成。',
+  };
 }

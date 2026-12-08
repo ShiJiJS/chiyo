@@ -250,7 +250,8 @@ final class AgentConnection {
             if (failure != null)
               return Map<String, dynamic>.from(failure.toJson());
           }
-          if (path.startsWith('/credential-use/') &&
+          if ((path.startsWith('/credential-use/') ||
+                  path.startsWith('/credential-reveal/')) &&
               (response.statusCode == 400 || response.statusCode == 403) &&
               const {1, 2, 3}.contains(result['protocolVersion']) &&
               result['status'] is String &&

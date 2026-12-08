@@ -137,11 +137,13 @@ class _CredentialEditorState extends State<CredentialEditor> {
       _binding = TextEditingController(text: 'SERVICE_TOKEN');
   CredentialForm _form = CredentialForm.string;
   SelectedCredentialFile? _file;
+  bool _discoverable = false;
   bool _busy = false, _importing = false;
   bool get _dirty =>
       _name.text.isNotEmpty ||
       _secret.text.isNotEmpty ||
       _file != null ||
+      _discoverable ||
       _binding.text !=
           (_form == CredentialForm.file ? 'CREDENTIAL_FILE' : 'SERVICE_TOKEN');
   String? _error;
@@ -198,7 +200,7 @@ class _CredentialEditorState extends State<CredentialEditor> {
       _error = null;
     });
     try {
-      final c = _form == CredentialForm.string
+      var c = _form == CredentialForm.string
           ? await widget.owner.createStringCredential(
               name: _name.text,
               publicPurpose: '字符串凭据',
@@ -212,6 +214,18 @@ class _CredentialEditorState extends State<CredentialEditor> {
               bytes: _file!.bytes,
               suggestedBinding: _binding.text,
             );
+      if (_discoverable) {
+        c = await widget.owner.updateCredentialMetadata(
+          c.id,
+          c.revision,
+          name: c.name,
+          publicPurpose: c.publicPurpose,
+          privateNote: c.privateNote,
+          suggestedBinding: c.suggestedBinding,
+          discoverable: true,
+          expiresAt: c.expiresAt,
+        );
+      }
       _secret.clear();
       _file = null;
       if (mounted) Navigator.pop(context, c);
@@ -392,6 +406,58 @@ class _CredentialEditorState extends State<CredentialEditor> {
               context,
               '留空不影响密码框填充。填写时可用字母、数字和下划线；这里只保存建议，命令申请另行声明注入位置。',
             ),
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: PrototypeCheck(
+                      key: const ValueKey('credential-create-discoverable'),
+                      size: 16,
+                      value: _discoverable,
+                      onChanged: _busy
+                          ? null
+                          : (v) => setState(() => _discoverable = v!),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '允许 Agent 发现并申请使用（每次使用仍需审批）',
+                      style: prototypeText(context, 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!_discoverable)
+              Container(
+                key: const ValueKey('credential-create-discoverable-off-hint'),
+                margin: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: p.rail,
+                  border: Border.all(color: p.line),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '当前未勾选（默认关闭）：保存后 AI 无法在凭据目录中看到这条凭据，即使知道 ID 也会拒绝使用。如需让 AI 后续按审批流程调用，请勾选上方选项。',
+                  style: prototypeText(
+                    context,
+                    12,
+                    color: p.muted,
+                    height: 1.7,
+                  ),
+                ),
+              )
+            else
+              credentialHelp(
+                context,
+                '已允许发现：保存后 AI 可在目录看到名称与用途并提交审批申请，但不会看到原文或私有备注。',
+              ),
             if (_error != null) credentialFlowError(context, _error!),
           ],
         ),

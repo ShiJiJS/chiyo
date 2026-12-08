@@ -413,16 +413,31 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                 ),
                 Expanded(
                   child: Text(
-                    '允许AI发现凭据名称和公开用途',
-                    style: libraryText(context, 13),
+                    '允许 AI 发现并申请使用（每次使用仍需审批）',
+                    style: libraryText(context, 13, weight: FontWeight.w500),
                   ),
                 ),
               ],
             ),
             Text(
-              '允许发现不等于允许使用；秘密内容仍须单独申请和审批，私有备注不公开。',
-              style: libraryText(context, 13, color: c.muted),
+              '允许发现不等于直接授权；每次使用秘密内容仍须你单独审批，私有备注和原文永远不会直接暴露给 AI 目录。',
+              style: libraryText(context, 12, color: c.muted, height: 1.6),
             ),
+            if (!_discoverable) ...[
+              const SizedBox(height: 8),
+              Container(
+                key: const ValueKey('credential-discoverable-off-hint'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: c.rail,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '当前未勾选：保存后 AI 无法在凭据目录中看到这条凭据，即使知道 ID 也会拒绝申请。如果希望 AI 后续能按审批流程调用（如 SSH、CLI 或填表），请勾选上方选项。',
+                  style: libraryText(context, 12, color: c.muted, height: 1.6),
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
             DesktopTextField(
               key: const ValueKey('credential-edit-note'),

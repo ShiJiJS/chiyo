@@ -60,7 +60,7 @@ chiyo operations show OPERATION_ID --json
 
 通用控件路径要求当前服务与执行端支持 `credential-native-fill.v2`。Mac 按实际 AX 密码控件的可写能力判断，Windows 按实际 UIA 密码控件及 ValuePattern 判断；软件不必预先登记，不能因不在测试软件列表中就放弃发现。新目标类型为 `macos_ax_password` 或 `windows_uia_password`。历史旧目标不能转换为新目标来沿用批准。
 
-内嵌网页不走原生路径，浏览器继续使用上面的专用接口。`unsupported_target` 表示该控件暂不支持；权限不足、会话不可用和原目标失效分别报告实际原因，不把它们都说成软件不兼容。不要自行添加应用允许名单、提升权限或改用 focus、键盘、剪贴板、原文读取。多控件批次的 destination 使用 `{"via":"native","targetId":"TARGET_ID"}`，每项引用真实发现目标。
+内嵌网页与普通黑框终端（Terminal / PowerShell / Windows Terminal / iTerm2 等）不走原生控件路径：网页继续使用上面的 `--via chrome` / `ego`，黑框终端请改用 `chiyo ssh` 或 `chiyo exec`。`unsupported_target` 表示该控件暂不支持；权限不足（`access_denied`，例如 macOS 尚未在「系统设置 → 隐私与安全性 → 辅助功能」开启知予权限）、会话不可用和原目标失效分别报告实际原因，不把它们都说成软件不兼容。不要自行添加应用允许名单、提升权限或绕过授权。多控件批次的 destination 使用 `{"via":"native","targetId":"TARGET_ID"}`，每项引用真实发现目标。
 
 ## 已有的前台焦点方式
 
@@ -89,7 +89,7 @@ chiyo operations show OPERATION_ID --json
 
 ## 业务程序使用凭据
 
-先核对程序真实接口和本机安装位置。单份凭据用参数，复杂组合用 --input。凭据原文不放 argv；业务程序的环境变量名和文件参数位置是真实接收要求，不能省略成软件猜测。
+先核对程序真实接口和本机安装位置。单份凭据用参数，复杂组合用 `--input`。旧版固定工具专用接收器与精确版本号硬锁已淘汰，统一使用通用 `chiyo exec`（`--via env / file / stdin`）；例如单次私钥命令直接用 `chiyo exec --via file` 注入 `ssh -i` 参数位。凭据原文不放 argv；业务程序的环境变量名和文件参数位置是真实接收要求，不能省略成软件猜测。
 
 ```sh
 chiyo exec request --credential CREDENTIAL_ID --via env --variable SERVICE_TOKEN --executable /absolute/project-tool --cwd /absolute/work --arg status --title "查询项目状态" --summary "核对项目最近一次任务的运行情况。" --json
@@ -113,7 +113,7 @@ stdin 交准确 UTF-8 字节与 EOF，不加换行、不拼接多份密码；只
 }
 ```
 
-申请时由当前执行设备核对程序身份，不让 NAS 探测 Mac／Windows 文件。获批后 `exec run --request ID` 执行保存的计划；返回 accepted 仅说明登记，随后用 operations show 查询准备、运行、退出、失败或未知。批准固定程序身份、凭据版本和接收位置，普通业务参数与工作目录可按新的业务命令调整；用 exec run 的 --input 提交仅含 launch 的新计划，仍在原批准内核对。不能换程序或接收位置，也不把初始参数说成整个授权期的唯一命令。
+申请时由当前执行设备解析程序规范路径（不再冻结可执行文件 SHA-256 哈希或修改时间，程序小版本升级不打断既有授权），不让 NAS 探测 Mac／Windows 文件。获批后 `exec run --request ID` 执行保存的计划；目标子进程默认继承当前系统常规环境变量（如 `PATH`、`HOME`/`USERPROFILE`、网络代理变量等），自动剥离知予内部变量（`CHIYO_*`、`INFO_*`、`AGENT_INFO_*`），并叠加获批注入的凭据环境变量。返回 accepted 仅说明登记，随后用 `operations show` 查询准备、运行、退出、失败或未知。批准固定程序规范路径、凭据版本和接收位置，普通业务参数与工作目录可按新的业务命令调整；用 `exec run` 的 `--input` 提交仅含 launch 的新计划，仍在原批准内核对。不能换程序或接收位置，也不把初始参数说成整个授权期的唯一命令。
 
 全部所需凭据有效并准备成功后只启动一个进程。部分批准时可提供只依赖获准位置的新业务计划；同时需要未批位置的计划不启动。这个功能不是任意程序行为沙箱，不承诺获批程序不会主动披露已收到的材料。
 
@@ -125,12 +125,16 @@ stdin 交准确 UTF-8 字节与 EOF，不加换行、不拼接多份密码；只
 
 等待审批期限、用户批准期限、一次输入交接期限、程序运行时间是不同时间。短暂交接期限不缩短用户已批准的两小时等许可。当前项 available、版本和明确的 validity／expiresAt 都要符合，不把 null 到期时间当永久许可。旧 SSH 用户批准的本聊天不限时仍只适用原 SSH 范围，不能扩展到普通程序或其他聊天。
 
-## 直接读取密码原文
+## 直接读取密码原文（兜底决策规则）
 
-确实没有可用直接方式或已确认失败后，单独申请读取原文，说明原因和原文将进入当前聊天；结果未知不能用原文重做来掩盖。使用许可不包含这项许可。
+当 `chiyo ssh`、`chiyo exec`、`chiyo fill` 等自动注入/填写通道均不可行或已确认失败，且目标凭据为**字符串类型（`string`）**时，Agent **必须主动明确告知用户**：
+
+> “当前自动通道不可用（说明具体原因），你可以选择是否走一次高门槛审批（`credentials reveal`）将密码原文读入对话继续处理；如果同意，我将发起单独的原文读取申请（私钥文件不支持读取原文）。”
+
+切勿在自动通道受阻后直接沉默放弃，也不要未经用户同意私自发起或用原文读取去掩盖结果未知的操作。使用许可不包含原文读取许可；**文件类型凭据（如 SSH 私钥文件）不允许读取原文**。
 
 ```sh
-chiyo credentials reveal request --credential CREDENTIAL_ID --purpose "完成指定登录" --reason "实际目标无法通过已支持的填写方式操作" --json
+chiyo credentials reveal request --credential CREDENTIAL_ID --purpose "完成指定登录" --reason "实际目标无法通过已支持的自动方式操作" --json
 chiyo requests wait REQUEST_ID --json
 chiyo credentials reveal read --request REQUEST_ID --json
 ```
@@ -139,4 +143,4 @@ chiyo credentials reveal read --request REQUEST_ID --json
 
 ## SSH 私钥与范围边界
 
-SSH `ssh_identity` 仍检查 App 信任的主机快照、非交互 OpenSSH、固定密钥版本及限时或明确 `session` 有效条件；不把整个 SSH 任务改成通用文件交付绕开主机信任或期限规则。更换远端命令可在原获准范围内用新操作编号，改变主机、程序身份或接收位置需重新批准。撤销、结束或主机信任变化阻止新使用，不终止已经打开的连接。单次协议不因更换入口变成可复用许可。
+SSH 私钥登录（文件类型凭据）优先走 `chiyo ssh --auth publickey`（持续会话或单步命令统一入口），也可在单次本机调用场景通过 `chiyo exec --via file` 将受管临时私钥路径注入 `ssh -i`。临时私钥仅存于受控私有目录并在进程树退出后自动清理；文件类型凭据不可走 `credentials reveal` 读取原文。

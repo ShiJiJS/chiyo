@@ -15,7 +15,10 @@ extension _ChiyoReveal on ChiyoCli {
     }
   }
 
-  Future<int> _credentialVersion(AgentClient client, String id) async {
+  Future<({int version, String form})> _credentialCatalogEntry(
+    AgentClient client,
+    String id,
+  ) async {
     String? cursor;
     final seen = <String>{};
     for (var page = 0; page < 1000; page++) {
@@ -33,7 +36,10 @@ extension _ChiyoReveal on ChiyoCli {
       }
       for (final row in result['credentials'] as List? ?? []) {
         if (row is Map && row['credentialId'] == id && row['version'] is int) {
-          return row['version'] as int;
+          return (
+            version: row['version'] as int,
+            form: row['form'] as String? ?? 'string',
+          );
         }
       }
       final next = result['nextCursor'];
@@ -41,8 +47,13 @@ extension _ChiyoReveal on ChiyoCli {
       if (next is! String || !seen.add(next)) break;
       cursor = next;
     }
-    throw const ChiyoUsageFailure('没有找到可见的凭据，请通过 credentials list 核对 ID 和版本。');
+    throw const ChiyoUsageFailure(
+      '没有找到可见的凭据，请通过 credentials list 核对 ID 和版本，并确认该凭据已在桌面 App 勾选「允许 AI 发现并申请使用」。',
+    );
   }
+
+  Future<int> _credentialVersion(AgentClient client, String id) async =>
+      (await _credentialCatalogEntry(client, id)).version;
 
   Future<Map<String, dynamic>> _requestReveal(
     ChiyoInvocation i,
@@ -53,11 +64,22 @@ extension _ChiyoReveal on ChiyoCli {
     final previous = i.options['operation'] == null
         ? null
         : await _intents.read(i.options['operation'] as String);
-    final version = i.options['version'] == null
-        ? previous?.kind == 'reveal-request'
-              ? previous!.payload['version'] as int
-              : await _credentialVersion(client, id)
-        : int.parse(i.options['version'] as String);
+    final int version;
+    if (i.options['version'] != null) {
+      version = int.parse(i.options['version'] as String);
+    } else if (previous?.kind == 'reveal-request') {
+      version = previous!.payload['version'] as int;
+    } else {
+      final entry = await _credentialCatalogEntry(client, id);
+      if (entry.form != 'string') {
+        throw const _PublicFailure(
+          'invalid_reference',
+          '文件类型凭据（如 SSH 私钥）不支持读取原文；请改用 chiyo ssh --auth publickey 或 chiyo exec --via file。',
+          2,
+        );
+      }
+      version = entry.version;
+    }
     final session = await _sessionInfo(client);
     final intent = await _intents.remember('reveal-request', {
       'command': 'request-reveal',

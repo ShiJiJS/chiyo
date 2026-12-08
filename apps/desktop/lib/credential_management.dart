@@ -305,7 +305,10 @@ class _CredentialManagementState extends State<CredentialManagement> {
                           : (v) => setState(() => _public = v!),
                     ),
                   ),
-                  Text('允许 Agent 发现此凭据', style: prototypeText(context, 13)),
+                  Text(
+                    '允许 Agent 发现并申请使用（每次使用仍需审批）',
+                    style: prototypeText(context, 13),
+                  ),
                 ],
               ),
             ),
@@ -321,7 +324,9 @@ class _CredentialManagementState extends State<CredentialManagement> {
                     maxWidth: prototypeCh(context, 13, 48),
                   ),
                   child: Text(
-                    '默认关闭；不披露原文、导入源路径和私有备注。关联某信息不自动公开。',
+                    _public
+                        ? '已允许发现：Agent 可在凭据目录看到名称与用途并提交审批申请，但不会看到原文、导入源路径或私有备注。'
+                        : '默认关闭（当前未勾选）：Agent 无法在目录中发现此凭据，即使知道 ID 也会拒绝使用。需要让 AI 审批调用时请先勾选；关联某资料不会自动公开。',
                     style: prototypeText(
                       context,
                       13,
