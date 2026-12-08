@@ -68,4 +68,85 @@ void main() {
       );
     },
   );
+
+  test(
+    'archived ssh_identity session-validity grants survive encrypted SQLCipher reopen and workspace projection',
+    () async {
+      final fixture = await DeviceCredentialFixture.create();
+      addTearDown(fixture.dispose);
+      final cred = await fixture.runtime.run(
+        () => fixture.runtime.service.owner.createFileCredential(
+          name: 'Legacy SSH Key',
+          publicPurpose: 'Archived session SSH',
+          fileName: 'id_ed25519',
+          bytes: utf8.encode('SYNTHETIC-LEGACY-SSH-KEY'),
+        ),
+      );
+      final archivedSessionSsh = CredentialUseRequest.fromJson({
+        'protocolVersion': 2,
+        'id': 'legacy-ssh-session-route-1',
+        'chatLabel': 'Legacy SSH chat',
+        'purpose': 'Historical SSH session',
+        'alias': 'ssh_key',
+        'credentialId': cred.id,
+        'version': cred.version,
+        'useGeneration': cred.useGeneration,
+        'plan': {
+          'receiver': 'ssh_identity',
+          'executable': '/usr/bin/ssh',
+          'argv': [
+            '-T',
+            '-i',
+            {'file': 'ssh_key'},
+            'deploy@example.invalid',
+          ],
+          'cwd': '/tmp',
+          'env': <String, Object?>{},
+          'executableIdentity': {
+            'path': '/usr/bin/ssh',
+            'byteLength': 1234,
+            'modifiedMicros': 5678,
+            'sha256': 'sha256:${'b' * 64}',
+          },
+        },
+        'createdAt': '2026-10-01T00:00:00.000Z',
+        'requestExpiresAt': '2026-10-01T02:00:00.000Z',
+        'fields': const [],
+        'state': 'approved',
+        'credentialApproved': true,
+        'approvedFields': const [],
+        'credentialExpiresAt': null,
+        'credentialValidity': 'session',
+        'executionId': null,
+        'attemptConsumed': false,
+        'invalidatedCode': null,
+        'credentialName': cred.name,
+        'decidedAt': '2026-10-01T00:01:00.000Z',
+        'revokedAt': null,
+        'attemptedAt': null,
+      });
+      await fixture.runtime.run(
+        () => fixture.repo.commitCredentialRuntime(
+          [archivedSessionSsh],
+          const [],
+        ),
+      );
+
+      await fixture.reopen();
+      expect(
+        fixture.repo.credentialUseRequests.single.id,
+        'legacy-ssh-session-route-1',
+      );
+      final requests = await fixture.owner.request(
+        'GET',
+        '/v1/owner/credentials/${cred.id}/requests',
+      );
+      final projected = credentialUseRequestFromJson(
+        (requests['requests'] as List).single,
+      );
+      expect(projected.id, 'legacy-ssh-session-route-1');
+      expect(projected.minutes, isNull);
+      expect(projected.supportsSessionValidity, isTrue);
+    },
+  );
 }

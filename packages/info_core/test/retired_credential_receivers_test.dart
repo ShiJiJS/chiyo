@@ -179,12 +179,32 @@ void main() {
         expect(loaded.plan.isProgramReceiver, isFalse);
       }
 
+      // Archived ssh_identity approved with session validity also deserializes cleanly.
+      final sessionSshJson = <String, dynamic>{
+        ...archivedJson,
+        'id': 'legacy-ssh-session-1',
+        'plan': {
+          ...(archivedJson['plan'] as Map<String, dynamic>),
+          'receiver': 'ssh_identity',
+        },
+        'credentialExpiresAt': null,
+        'credentialValidity': 'session',
+      };
+      final sessionSsh = CredentialUseRequest.fromJson(sessionSshJson);
+      expect(sessionSsh.plan.receiver, 'ssh_identity');
+      expect(sessionSsh.credentialValidity, CredentialUseValidity.session);
+      expect(sessionSsh.supportsSessionValidity, isTrue);
+
       final archived = CredentialUseRequest.fromJson(archivedJson);
-      await repo.commitCredentialRuntime([archived], const []);
-      expect(service.owner.credentialUseRequests, hasLength(1));
-      expect(service.owner.credentialUseRequests.single.plan.receiver, 'gh_token');
+      await repo.commitCredentialRuntime([archived, sessionSsh], const []);
+      expect(service.owner.credentialUseRequests, hasLength(2));
+      expect(service.owner.credentialUseRequests.first.plan.receiver, 'gh_token');
       expect(
         () => service.owner.checkCredentialUseEligibility(archived),
+        _fails('unsupported_receiver'),
+      );
+      expect(
+        () => service.owner.checkCredentialUseEligibility(sessionSsh),
         _fails('unsupported_receiver'),
       );
     },

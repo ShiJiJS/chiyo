@@ -851,7 +851,8 @@ class CredentialUseRequest {
   final bool credentialApproved, attemptConsumed;
   final DateTime? credentialExpiresAt, fieldExpiresAt;
   final CredentialUseValidity credentialValidity;
-  bool get supportsSessionValidity => false;
+  bool get supportsSessionValidity =>
+      protocolVersion == 2 && isCommand && plan.receiver == 'ssh_identity';
   bool credentialGrantExpired(DateTime now) =>
       credentialValidity != CredentialUseValidity.session &&
       (credentialExpiresAt == null || !now.isBefore(credentialExpiresAt!));

@@ -362,7 +362,8 @@ class OwnerWorkspaceAdditionalApprovals {
               core.FieldRef(scopes[id]!.record.id, scopes[id]!.fieldId!),
         ];
         if (approve &&
-            (!core.AccessTiming.acceptsCredentialLifetime(
+            ((r.isCommand && !r.plan.isProgramReceiver) ||
+                !core.AccessTiming.acceptsCredentialLifetime(
                   c.credentialMinutes == null
                       ? null
                       : Duration(minutes: c.credentialMinutes!),
