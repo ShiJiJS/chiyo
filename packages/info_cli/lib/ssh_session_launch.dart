@@ -102,18 +102,51 @@ Map<String, String> buildSshSessionEnvironment(
   return result;
 }
 
+String? _posixPasswdHomeDir({
+  required bool isMacOS,
+  required bool isLinux,
+}) {
+  if (!isMacOS && !isLinux) return null;
+  try {
+    final res = Process.runSync(
+      '/usr/bin/id',
+      const ['-P'],
+      stdoutEncoding: const SystemEncoding(),
+      stderrEncoding: const SystemEncoding(),
+    );
+    if (res.exitCode != 0) return null;
+    final line = (res.stdout as String).trim().split('\n').firstOrNull;
+    if (line == null || line.isEmpty) return null;
+    // `id -P` outputs colon-delimited passwd fields; home directory is field 8.
+    final fields = line.split(':');
+    if (fields.length < 9) return null;
+    final dir = fields[8].trim();
+    return dir.isEmpty ? null : dir;
+  } on Object {
+    return null;
+  }
+}
+
 /// Returns the default local OpenSSH user known_hosts path (`~/.ssh/known_hosts`),
-/// or null if no user home directory is present in [environment].
+/// falling back to the OS user home directory when `HOME`/`USERPROFILE` is absent.
 String? defaultLocalKnownHostsPath({
   Map<String, String>? environment,
   bool? isWindows,
+  bool? isMacOS,
+  bool? isLinux,
+  String? Function()? posixHomeResolver,
 }) {
   final env = environment ?? Platform.environment;
   final windows = isWindows ?? Platform.isWindows;
-  final home = windows
+  final macos = isMacOS ?? Platform.isMacOS;
+  final linux = isLinux ?? Platform.isLinux;
+  final rawHome = windows
       ? (env['USERPROFILE'] ?? env['HOME'])
-      : env['HOME'];
-  if (home == null || home.trim().isEmpty) return null;
+      : (env['HOME'] ??
+            (posixHomeResolver ??
+                () => _posixPasswdHomeDir(isMacOS: macos, isLinux: linux))());
+  if (rawHome == null || rawHome.trim().isEmpty) return null;
+  final home = rawHome.trim();
   final sep = windows ? '\\' : '/';
   final normalized = home.endsWith(sep)
       ? home.substring(0, home.length - 1)

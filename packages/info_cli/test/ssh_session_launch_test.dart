@@ -175,6 +175,36 @@ void main() {
       expect(posixEnv.containsKey('SSH_ASKPASS'), isFalse);
       expect(posixEnv.containsKey('SSH_ASKPASS_REQUIRE'), isFalse);
       expect(posixEnv.containsKey('CHIYO_SSH_SOCKET'), isFalse);
+
+      expect(
+        defaultLocalKnownHostsPath(
+          environment: const <String, String>{},
+          isWindows: false,
+          isMacOS: true,
+          isLinux: false,
+          posixHomeResolver: () => '/Users/testuser/',
+        ),
+        '/Users/testuser/.ssh/known_hosts',
+      );
+      expect(
+        defaultLocalKnownHostsPath(
+          environment: const {'HOME': '/Users/override/'},
+          isWindows: false,
+          isMacOS: true,
+          isLinux: false,
+          posixHomeResolver: () => '/Users/ignored',
+        ),
+        '/Users/override/.ssh/known_hosts',
+      );
+      expect(
+        defaultLocalKnownHostsPath(
+          environment: const <String, String>{},
+          isWindows: false,
+          isMacOS: false,
+          isLinux: false,
+        ),
+        isNull,
+      );
     },
   );
 
