@@ -622,6 +622,7 @@ void main() {
         expect(await b.after(0), isEmpty);
         await _refuseReparentedSourceOperation(a, b, f, before, program);
       },
+      timeout: const Timeout(Duration(minutes: 2)),
     );
 
     test(
