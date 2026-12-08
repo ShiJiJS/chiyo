@@ -138,22 +138,51 @@ class _FailingSshLauncher implements SshTransportLauncher {
 
   @override
   Future<SshTransportProcess> start(SshTransportLaunch launch) async {
+    if (Platform.isMacOS) {
+      // On macOS, SshSessionHost.onProcessCreated verifies that the broker is
+      // its own process group leader via CredentialProcessJob.observe.
+      final broker = await Process.start('/usr/bin/python3', const [
+        '-c',
+        'import os, sys, time; os.setpgid(0, 0); sys.stdout.write("ready\\n"); sys.stdout.flush(); time.sleep(30)',
+      ]);
+      await broker.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first;
+      final identity = CredentialProcessIdentity.capture(broker.pid);
+      try {
+        await launch.onProcessCreated?.call(
+          broker.pid,
+          identity?.value ?? 'synthetic-broker-identity',
+        );
+      } on Object {
+        Process.killPid(broker.pid, ProcessSignal.sigkill);
+        rethrow;
+      } finally {
+        identity?.close();
+      }
+      return _FailingSshTransport(diagnosticText, brokerPid: broker.pid);
+    }
     await launch.onProcessCreated?.call(pid, 'synthetic-broker-identity');
     return _FailingSshTransport(diagnosticText);
   }
 }
 
 class _FailingSshTransport implements SshTransportProcess {
-  _FailingSshTransport(this.diagnosticText) {
+  _FailingSshTransport(this.diagnosticText, {this.brokerPid}) {
     unawaited(() async {
       diag.add(utf8.encode(diagnosticText));
       await diag.close();
       await out.close();
-      ended.complete(255);
+      if (brokerPid != null) {
+        Process.killPid(brokerPid!, ProcessSignal.sigkill);
+      }
+      if (!ended.isCompleted) ended.complete(255);
     }());
   }
 
   final String diagnosticText;
+  final int? brokerPid;
   final out = StreamController<List<int>>();
   final diag = StreamController<List<int>>();
   final ended = Completer<int>();
@@ -175,6 +204,9 @@ class _FailingSshTransport implements SshTransportProcess {
 
   @override
   Future<void> terminate() async {
+    if (brokerPid != null) {
+      Process.killPid(brokerPid!, ProcessSignal.sigkill);
+    }
     if (!ended.isCompleted) ended.complete(255);
   }
 }

@@ -231,12 +231,17 @@ Host app-via-proxy
       expect(jumpLaunch.arguments, isNot(contains('-F')));
       expect(jumpLaunch.arguments[jumpLaunch.arguments.indexOf('-i') + 1], key);
 
-      // Win32-OpenSSH resolves default ~/.ssh/config via the process token
-      // (GetUserProfileDirectoryW) rather than HOME/USERPROFILE, while POSIX
-      // OpenSSH reads $HOME/.ssh/config directly.
-      List<String> probeArgs(List<String> launchArgs) => Platform.isWindows
-          ? ['-G', '-F', configFile.path, ...launchArgs]
-          : ['-G', ...launchArgs];
+      // Both Win32-OpenSSH (GetUserProfileDirectoryW) and POSIX OpenSSH
+      // (getpwuid(getuid())->pw_dir) ignore HOME/USERPROFILE when locating the
+      // default ~/.ssh/config. Launch arguments are verified above not to pass
+      // -F; here we pass -F only to ssh -G to verify OpenSSH config merging
+      // with Chiyo's flags against this synthetic config file.
+      List<String> probeArgs(List<String> launchArgs) => [
+        '-G',
+        '-F',
+        configFile.path,
+        ...launchArgs,
+      ];
 
       final jumpResult = await Process.run(
         executable,

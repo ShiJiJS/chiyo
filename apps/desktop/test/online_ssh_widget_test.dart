@@ -211,8 +211,12 @@ void main() {
                   id,
         );
         expect(find.textContaining('/usr/bin/ssh'), findsAtLeastNWidgets(1));
-        expect(find.textContaining('〈凭据文件〉'), findsAtLeastNWidgets(1));
         expect(find.textContaining(work.path), findsAtLeastNWidgets(1));
+        await t.ensureVisible(find.text('查看完整命令与脚本'));
+        await t.pump();
+        await t.tap(find.text('查看完整命令与脚本'));
+        await t.pump();
+        expect(find.textContaining('〈凭据文件〉'), findsAtLeastNWidgets(1));
         final approvals = t
             .widget<ApprovalsPage>(find.byType(ApprovalsPage))
             .controller;
