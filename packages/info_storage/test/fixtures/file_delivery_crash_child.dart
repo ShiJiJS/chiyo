@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:info_core/info_core.dart';
@@ -32,7 +31,9 @@ class _Files implements InformationDeliveryFiles {
     // The parent interrupts our reported VM, never the Dart launcher alone.
     stdout.writeln('delivery_prepared:$pid');
     await stdout.flush();
-    await Completer<void>().future;
+    // Keep the isolate alive with an active timer so the Dart VM does not exit
+    // before the parent test interrupts the reported worker PID.
+    await Future<void>.delayed(const Duration(minutes: 5));
   }
 }
 
