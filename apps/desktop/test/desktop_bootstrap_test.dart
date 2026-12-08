@@ -286,11 +286,10 @@ void main() {
       );
       expect(native.terminated, isFalse);
       expect(libraryClosed, isFalse);
+      final failedServer = bootstrap.agentServer!;
       final failedPort = bootstrap.boundPort!;
-      await expectLater(
-        Socket.connect(InternetAddress.loopbackIPv4, failedPort),
-        throwsA(isA<SocketException>()),
-      );
+      expect(failedPort, greaterThan(0));
+      expect(failedServer.isClosed, isTrue);
       await bootstrap.start();
       expect(bootstrap.state, DesktopStartupState.failed);
       expect(opened, 1);
@@ -298,6 +297,8 @@ void main() {
       repository.failing = false;
       await bootstrap.start();
       expect(bootstrap.state, DesktopStartupState.ready);
+      expect(bootstrap.agentServer, isNot(same(failedServer)));
+      expect(bootstrap.agentServer!.isClosed, isFalse);
       expect(opened, 2);
       expect(
         repository.grantHistory.single.events.last.kind,

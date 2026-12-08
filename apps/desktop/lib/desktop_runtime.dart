@@ -545,11 +545,12 @@ class DesktopRuntime extends ChangeNotifier {
     notifyListeners();
     try {
       final navigation = _setNavigationEnabled(false);
+      final serverClosed = closeServer();
       // close synchronously rejects capabilities, then waits for queued facts.
       // The database must stay open when those facts cannot yet be saved.
       await Future.wait([
         service.close(),
-        closeServer(),
+        serverClosed,
         navigation,
         _maintenance,
         if (_requests case final requests?) requests.cancel(),

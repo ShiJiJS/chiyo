@@ -130,8 +130,12 @@ class AgentServer extends AgentProtocol {
     return difference == 0;
   }
 
+  bool _closed = false;
+  bool get isClosed => _closed;
+
   Future<void> close() async {
     await _server.close(force: true);
+    _closed = true;
   }
 
   Future<void> _handle(HttpRequest request) async {
