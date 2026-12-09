@@ -43,6 +43,9 @@ chiyo ssh run --session SESSION_ID --sudo-request SUDO_REQUEST_ID --command 'sud
 
 本机后台自动以 `sudo -S -p` 包装命令，仅在检测到本次专属随机提示时单次写入密码，并对全部返回输出做已知密码原文脱敏。若远端 `sudo` 处于免密缓存期未弹出提示，则不发送密码直接执行完成。已有相同目标、版本、用途和有效期的 `sudo` 批准可直接复用。
 
+- **单条提权命令约束**：带 `--sudo-request` 时，后台仅剥离命令最开头的 `sudo` 并在最外层统一包裹 `sudo -S -p`，因此 `--command` **只传单条待提权命令**，不要传入含 `&&`、`||`、`;`、`|` 或重定向的复合命令（例如不要写 `cd /app && sudo systemctl restart nginx` 或 `echo foo | sudo tee /etc/bar`，否则外层 `sudo` 会作用在 `cd`/`echo` 上导致失败或后续 `sudo` 无法喂密）。
+- **正确拆法**：同一会话自动保留目录与环境变量，应先用普通 `chiyo ssh run` 执行 `cd /app` 或准备文件，再单独用 `--sudo-request` 执行单条提权命令；确需在一次提权中执行多步语句或重定向时，改用单条 `sudo sh -c '...'` 封装（切勿把密码写入命令）。
+
 ## 中断、关闭与失败兜底
 
 ```sh

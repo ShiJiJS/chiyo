@@ -311,7 +311,7 @@ class ChiyoCommandLine {
         parser.addOption('command');
         parser.addOption(
           'sudo-request',
-          help: '已批准的 sudo 凭据申请编号；自动以 sudo -S -p 单次喂密。',
+          help: '已批准的 sudo 凭据申请编号；自动以 sudo -S -p 单次喂密（--command 只传单条提权命令，勿混用 && 或 |）。',
         );
       }
       if (action == 'input') {

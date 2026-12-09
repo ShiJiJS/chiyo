@@ -1042,6 +1042,8 @@ void main() {
       expect(sshDoc, contains('ProxyJump'));
       expect(sshDoc, contains('keyboard-interactive'));
       expect(sshDoc, contains('sudo -S -p'));
+      expect(sshDoc, contains('只传单条待提权命令'));
+      expect(sshDoc, contains('sudo sh -c'));
       expect(sshDoc, contains('同时信任本机连过的 SSH 服务器'));
       expect(sshDoc, contains('chiyo credentials reveal request'));
 
