@@ -66,11 +66,9 @@ chiyo exec request --input request.json --json
 
 每次新业务可用 `--operation` 指定稳定编号，省略则软件生成并在发送前保存。回复丢失先查原编号，丢失编号则查本聊天列表；`operations retry ID` 恢复原事实，未知填写和程序启动不重放。附件恢复可取回原副本，不换版本或重复生成；状态查询不返回路径。新业务和故障重试分别处理，不能换编号掩盖未知结果。普通运行记录不保存凭据原文。
 
-## 旧协议及管理工具兼容参考
+## 旧协议及管理工具兼容参考（历史归档）
 
-下面保留 `info` / `info-codex` 的 JSON 协议和应用管理工具，用于旧聊天、旧 SSH 会话、整理任务及兼容维护。它们不是新 `chiyo` 的参数格式。保留原上下文和批准语义；通用聊天配置不能冒充旧 Codex association，不能通过公开聊天 ID 继承旧授权。
-
-App 根据当前本地或服务器模式自动准备并复用受限设备配置。通用入口 `info` 默认发现当前连接，`info --connection <配置路径>` 可固定独立目标；隔离配置可设置 `CHIYO_CONNECTION_DIRECTORY`，接入入口见 [AI 与 CLI 接入](../integrations/codex/README.md)。Mac / Windows 均使用同版本准备包中的 Skill、`info-codex` 和 `info-codex-hook`。只有受限设备接入凭证进入 CLI，用户管理 Token 留在 App。实际可用能力以 `capabilities` 为准，不按开发分支或旧下载包推测。
+> 以下段落保留早期 `info` JSON-lines 协议的内部实现参考；T1–T9 架构重构（[ADR0034](adr/0034-app-hub-and-session-token.md)）后已统一为通用 `chiyo` CLI 与本机 App 唯一枢纽，不再随包提供 `info-codex`、`info-codex-hook` 或特定宿主接入目录。现行用法请以上方章节、[随包 Skill](../integrations/skills/agent-info-access/SKILL.md) 与 `chiyo --help` 为准。
 
 远程文字新增和修改提案已接通，沿用以下模板查询和 import/update 命令。每次提交给稳定 operationId，结果不确定时查询原操作；用户在正常 App 预览类型、目录和内容后一次保存整份。App 关闭不停止服务器，重开后可处理待办。文件、密码和密钥仍按各自能力标记接续，不能把材料去掉后改报成功。
 

@@ -1,4 +1,6 @@
-# CLI 重设计评审与开发前约定
+# CLI 重设计评审与开发前约定（历史归档 · 已被 ADR0034 取代）
+
+> **历史归档文档**：本文为 2026-11-13 初版重设计评审稿，其中 `CHIYO_CONTEXT` 私有文件与特定宿主 hooks 方案已在 T1–T9 重构（#148–#157，[ADR0034](../adr/0034-app-hub-and-session-token.md)）中简化为「App 唯一枢纽 + 轻量 `sessionToken`」。现行用法请以 [CLI 参考](../cli.md) 与 `integrations/skills/agent-info-access/` 为准。
 
 2026-11-13 · 用户已批准产品范围并授权开发；命令拼写与内部契约由开发 agent 在本文件细化冻结。
 
@@ -187,7 +189,7 @@ chiyo operations show O-42 --json
 - [按实际使用位置交付凭据](../adr/0031-device-credential-delivery-and-reveal.md)：本机执行、原文另批、版本与方式检查。
 - `packages/info_core/lib/credential_runtime_models.dart`、`focused_fill_models.dart`：目前仍校验单凭据并要求 alias。
 - `packages/info_cli/lib/codex_association.dart`：私密关联不同于公开聊天 ID。
-- `integrations/codex/skills/agent-info-access/references/credential-use.md`：现有申请、批准、执行与填写约定。
+- `integrations/skills/agent-info-access/references/credential-use.md`（原历史路径 `integrations/codex/skills/...`）：现行申请、批准、执行与填写约定。
 
 本轮本机 GitHub CLI 未登录，未能核验最新 Issues；应补上对应 Issue 后再作为实施合同冻结，不能据此断言不存在相关工单。
 

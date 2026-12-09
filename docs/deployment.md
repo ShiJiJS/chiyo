@@ -15,7 +15,7 @@ App 可以独立使用；只有需要 NAS 持续接收 AI 申请或同步资料�
 
 Mac 开发包使用本机签名，尚未公证；更新后可能需要重新允许 App 读取钥匙串，系统密码由你本人输入。Windows 的密钥和私有连接由当前用户的 DPAPI 与文件权限保护，不复制另一台电脑的加密配置。
 
-首次打开可以选择本地模式，直接保存资料并接收本机 AI 申请，不需要 Docker。AI 接入使用开发包附带的 CLI 和同版本说明，见 [AI 接入](../integrations/codex/README.md)。
+首次打开可以选择本地模式，直接保存资料并接收本机 AI 申请，不需要 Docker。AI 接入使用开发包附带的通用 `chiyo` CLI 和同版本说明，见 [CLI 命令](cli.md) 与 [AI 接入 Skill](../integrations/skills/agent-info-access/SKILL.md)。
 
 ## 部署可选的 Docker 服务器
 

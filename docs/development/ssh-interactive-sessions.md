@@ -1,6 +1,8 @@
-# SSH 持续交互会话设计
+# SSH 持续交互会话设计（历史初版 · 已由 T2–T4 / ADR0034 修订）
 
-产品行为确认于 2026-11-14；接口与双平台实现已接通。实现和验收记录见 [#146](https://github.com/ShiJiJS/chiyo/issues/146)，实际命令见[CLI 使用说明](../../integrations/codex/README.md)。本页保留设计合同及边界。
+> **历史修订提示**：本文记录 2026-11-14 初版设计（含远端辅助脚本与 `sudo -A` 探索）；T2–T4 架构重构（#150–#152，[ADR0034](../adr/0034-app-hub-and-session-token.md)）已改为**零远端 Python 原生 PTY 状态机 + `sudo -S -p` 单次喂密**，现行传输契约与命令说明请以 [ssh-session-transport.md](ssh-session-transport.md) 和 [随包 SSH 指引](../../integrations/skills/agent-info-access/references/ssh-sessions.md) 为准。
+
+产品行为确认于 2026-11-14；接口与双平台实现已接通。实现和验收记录见 [#146](https://github.com/ShiJiJS/chiyo/issues/146) 与 [#148](https://github.com/ShiJiJS/chiyo/issues/148)。本页保留历史设计脉络。
 
 ## 需求与已确认范围
 

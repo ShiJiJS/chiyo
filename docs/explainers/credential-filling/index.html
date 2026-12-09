@@ -41,6 +41,7 @@
   <button class="toc-scrim" type="button" aria-label="关闭目录" tabindex="-1" hidden></button>
 <main id="main">
   <div class="intro">
+    <p><strong>历史归档说明：</strong>本页面展示早期原型的交互原理图解（包含已淘汰的 <code>ssh_identity</code> 专用路径等过渡设计）；T1–T9 架构重构（<a href="../../adr/0034-app-hub-and-session-token.md">ADR0034</a>）后的最新机制请以 <a href="../../cli.md">CLI 参考</a> 与 <code>integrations/skills/agent-info-access/</code> 为准。</p>
     <h1><span class="keep-phrase">Agent 需要密码或私钥时，</span><wbr><span class="keep-phrase">知予怎样接着处理？</span></h1>
     <p>用户让 Agent“登录项目工作台”。Agent 打开页面，遇到了一个需要填写的密码框；密码保存在知予里。接下来，它要先弄清楚这是哪个页面、哪个输入框，再把目标与凭据使用申请交给知予。获批之后，知予才安排相应的填写代码执行。</p>
     <p>这篇文章把整段交互连起来讲：<strong>Agent 怎样告诉知予“用哪份凭据、交给哪里”？知予怎样执行网页与应用填写，又怎样让程序使用凭据完成任务并返回结果？</strong>命令执行部分按单次命令、SSH 私钥登录、SSH 密码长连接三个场景展开。</p>
@@ -684,7 +685,7 @@ chiyo ssh open --request REQ-46</code></pre>
     <div class="reading connection-entry"><p>无论采用哪种场景，实际连接与执行都发生在 Agent 所在电脑。资料库存放在 NAS 时，NAS 上的知予服务负责保存资料、审批和授权核对，本机组件负责启动程序、连接目标服务器与收取输出。正常流程不返回凭据原文，仍不代表能防止恶意 Agent 或获批程序主动泄露凭据，安全边界见<a href="#security-boundary">下一章</a>。</p></div>
     <details id="source-ssh"><summary>现有命令执行与 SSH 实现参考</summary><div class="detail-body">
       <p><a href="../../cli.md">当前 CLI 与凭据执行协议</a>；<a href="../../adr/0010-reusable-credential-use-grants.md">ADR0010：有效期内复用与单次操作防重放</a>；<a href="../../adr/0031-device-credential-delivery-and-reveal.md">ADR0031：按实际使用位置交付凭据</a>。</p>
-      <p><a href="../../../packages/info_cli/lib/chiyo_exec.dart">通用命令申请与执行</a>；<a href="../../../packages/info_cli/lib/credential_program_client.dart">程序接收凭据及输出收集</a>；<a href="../../../packages/info_core/lib/credential_file_receivers.dart">SSH 私钥接收与主机核验</a>；<a href="../../../packages/info_cli/lib/credential_runtime_client.dart">提交执行、查询状态与输出</a>；<a href="../../adr/0024-online-multidevice-service.md">资料、审批与本机执行的边界</a>。</p>
+      <p><a href="../../../packages/info_cli/lib/chiyo_exec.dart">通用命令申请与执行</a>；<a href="../../../packages/info_cli/lib/credential_program_client.dart">程序接收凭据及输出收集</a>；<a href="../../../packages/info_core/lib/ssh_host_trust.dart">SSH 主机信任校验</a>；<a href="../../../packages/info_cli/lib/credential_runtime_client.dart">提交执行、查询状态与输出</a>；<a href="../../adr/0034-app-hub-and-session-token.md">资料、审批与本机执行的边界</a>。</p>
     </div></details>
     <details id="source-command-execution-design"><summary>后续 SSH 认证与会话的协议参考</summary><div class="detail-body">
       <p><a href="https://man.openbsd.org/ssh.1#SSH_ASKPASS" target="_blank" rel="noreferrer">OpenSSH 的 ASKPASS 认证接口 ↗</a>；<a href="https://man.openbsd.org/ssh_config.5#ControlMaster" target="_blank" rel="noreferrer">OpenSSH 的连接复用 ↗</a>；<a href="https://www.rfc-editor.org/rfc/rfc4254.html#section-6.5" target="_blank" rel="noreferrer">RFC 4254：Shell 与命令执行 ↗</a>。持久 Shell 仍需设计逐条命令的结束标记。</p>

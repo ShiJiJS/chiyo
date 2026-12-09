@@ -92,13 +92,15 @@ dart run bin/server.dart serve /absolute/private/server.json
 
 用户审批接口复用 packages/info_workspace 中从原 App 提取的纯 Dart 适配，不在 HTTP 层重写审批规则。`GET /v1/server` 额外返回不含正文的 workspaceObservation，App 用它发现新待办及状态变化；它不广播到其他电脑，也不代表后置的跨端提醒已经完成。
 
+> **架构更新提示（T1–T9 / [ADR0034](../../docs/adr/0034-app-hub-and-session-token.md)）**：服务端现已移除早期 CLI 直连入口 `/v1/agent/*`、设备登记 `/v1/owner/devices*` 与固定工具专用接收器能力；现行架构由本机运行中的桌面 App 作为唯一枢纽，经已认证的 Owner 互信连接转发 `POST /v1/owner/agent/<subpath>` 保留跨设备审批。下方早期 `#93`/`#97`/`#99` 章节仅保留协议演变参考。
+
 Agent 使用设备登记回复中的 deviceToken，通过独立的 `Authorization: Bearer <deviceToken>` 调用 `POST /v1/agent/...`。当前已接 catalog、directories/catalog、plugins/catalog、templates/catalog、templates/read、capabilities、session、session/lifecycle、session/check、session/end、request、request/status、status、cancel、claim、read，以及 import/submit、import/revise、import/status、update/submit、update/revise、update/status、organization/request、organization/status、organization/tasks、organization/metadata、organization/submit，以及 import-file/submit、import-file/status 和下方普通文件交付接口，正文沿用 AgentProtocol。新增、修改和状态查询仍核对原设备及聊天身份；Agent 没有确认或修改正式资料的管理入口。sessionSecret、endCapability 和领取的读取 token 均绑定原设备；其他设备持有同一凭证也不能使用。用户管理 Token 不能调用 Agent 入口，设备 Token 不能调用用户管理入口。`capabilities` 只声明已接通的远程能力。
 
 整理申请仍须在正常 App 批准，Agent 只得到获批资料的分类元数据，不得到正文。提交只能调整原批准范围的目录和标签，结果在原提案界面只读展示；查询完整目录本身不能写入。普通重启保留原获批范围与固定到期时间，已观察的到期结果也持久保存，系统时间回拨或重启不能重新启用；结束聊天同样不能恢复整理能力。
 
 普通维护重启现在通过 OnlineInformationRuntime 保存和恢复文字聊天状态：待办、原会话与结束凭证、已批准字段、原读取凭证和固定到期时间。每个业务响应在加密状态保存成功后才发送；写入失败不交付已准备的内容。恢复先核对原审批记录，已撤销、结束、到期的许可不恢复；备份恢复会更换状态代际并清除有效接入与聊天关联。不要把普通授权历史当作可用许可导入。
 
-**#93 文字流程已完成。** App 已接正常远程审批与待办刷新、受限设备配置生成；正式 CLI 和 Codex 关联已接 HTTPS，并通过无开发上下文 Agent 试用。接入步骤见 [正式远程说明](../../integrations/codex/REMOTE-INTEGRATION.md)。文字授权已做加密库和 HTTPS 宿主整体重建测试；普通文件领取/清理和凭据设备执行分别已由#97/#99接通。本分支尚非 #102 的最终统一候选。
+**#93 文字流程已完成（历史记录）。** 接入说明已统一收口至 [CLI 命令](../../docs/cli.md) 与 [随包 Skill](../../integrations/skills/agent-info-access/SKILL.md)。文字授权已做加密库和 HTTPS 宿主整体重建测试；普通文件领取/清理和凭据设备执行分别已由#97/#99接通。
 
 操作编号在重启后保留；客户端切换服务器时必须核对服务器身份，不能把前一服务的编号/许可直接迁用。请求格式错误返回 400，未知接口/未找到操作返回 404，核心冲突返回 409；内部错误只返回固定代码，不回显 Token、正文、密钥和本机路径。普通文件及凭据提案、整份保存、目录/标签/移动/排序、整理任务和设备CLI执行均已接通；未接通的原生焦点填充仍明确拒绝。最终统一出包和完整试用继续由#102完成。
 
@@ -173,16 +175,15 @@ Mac App通过正常“添加凭据”、更换材料、编辑和停用入口接�
 CLI在自己的电脑核对程序、工作目录、进程组和文件身份，先写私有清理登记再允许材料写入及worker启动。服务器不创建这些明文文件、不查设备PID。正常JSON-lines CLI已实际通过Token/文件合成接收、系统SSH连接独立容器、服务重开、撤销/聊天结束、崩溃清理和丢回复不重放检查。逐命令Codex适配器也已接仅回环的设备后台程序，共用原16条执行/输出限制及30分钟完成输出保存；连接记录只有控制证明与进程身份，不保存聊天读取证明。两个CLI竞争、连接记录丢失及接受回复丢失均不会第二次启动，并已用独立客户端/worker二进制验证。正常App已接原SSH信任导入、预览及确认/撤销，并通过SSH会话内不限时、Token固定期限审批后关闭App继续实际使用的完整场景。审批或撤销结果不明时保留准确原命令，服务重开仅核对原回执；查询失败继续禁止该申请使用，其他操作可继续。回执与原命令或实际保存结果矛盾时拒绝结算。原聊天结束、到期、停用、更换材料或撤销的许可不会复活，已批准字段保持原范围及独立期限；本轮也修复了两个CLI首次创建同一后台锁文件的竞争。
 
 
-当前Mac设备方式：
+当前受支持的凭据交付能力（T1–T9 重构后，详见 [ADR0034](../../docs/adr/0034-app-hub-and-session-token.md)）：
 
-| 方式 | 实际检查及范围 |
+| 能力通道 | 适用场景与边界 |
 |---|---|
-| `gh_token` | `GH_TOKEN`进入本机接收进程环境；实际检查用无外部权限的合成gh接收程序，真实gh固定版本预检另验，不访问真实GitHub账号。 |
-| `aws_shared_credentials` | 静态default凭据文件进入本机受管文件，实际由无外部权限的合成aws接收程序读取并清理；不代调用真实AWS。 |
-| `ssh_identity` | 系统`/usr/bin/ssh`连接独立Docker账号；使用原主机信任设置，固定期限与原聊天结束条件继续沿用。 |
-| 密码焦点填充 | 本轮不宣告或假装已实现，Mac仍由#51处理；Windows执行与原生能力由#104另验。 |
+| `chiyo ssh` | 本机原生 OpenSSH 交互终端（PTY）与 `sudo -S -p` 单次喂密，零远端 Python/Bash 依赖；尊重本机 `~/.ssh/config`（含 `ProxyJump`）与受信任主机公钥清单。 |
+| `chiyo exec` | 通用本机命令行程序注入（`program_env` / `program_file` / `program_stdin`）；取消二进制 SHA-256 冻结并继承常规系统环境变量，退出自动清理临时文件并脱敏输出。旧版固定工具专用接收器（`gh_token`、`aws_shared_credentials`、`ssh_identity`）及精确版本号硬锁已淘汰，仅保留历史归档只读展示兼容。 |
+| `chiyo fill` | 浏览器（Ego / Chrome）指定表单密码框及本机原生系统控件（`macos_ax_password` / `windows_uia_password`）后台直填。 |
 
-以上方式均由设备核对工具版本、程序摘要和工作目录；并非任意程序注入或在资料服务器执行命令。
+服务器仅保存审批、操作账本与审计 metadata；密码、私钥与临时副本均在发起命令的本机运行中桌面 App 后台受控交付并清理。
 
 ## SSH主机信任管理
 

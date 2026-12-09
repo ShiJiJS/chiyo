@@ -515,6 +515,51 @@ void main() {
     },
   );
 
+  test(
+    'sudo -S -p rejects unquoted compound shell commands while allowing quoted sudo sh -c',
+    () async {
+      final transport = _FakePtyTransport();
+      final session = SshSession(
+        id: 'ssh-sudo-compound',
+        binding: const SshSessionBinding('l', 'd', 's'),
+        transport: transport,
+        authorize: (_) async {},
+      );
+      addTearDown(transport.terminate);
+      await session.ready;
+
+      final chained = await session.run(
+        'sudo-chained',
+        'cd /app && sudo systemctl restart nginx',
+        sudoSecret: utf8.encode('synthetic-sudo-secret'),
+      );
+      expect(chained['status'], 'invalid_command');
+      expect(chained['reason'], 'sudo_compound_command');
+
+      final piped = await session.run(
+        'sudo-piped',
+        'echo foo | sudo tee /etc/bar',
+        sudoSecret: utf8.encode('synthetic-sudo-secret'),
+      );
+      expect(piped['status'], 'invalid_command');
+      expect(piped['reason'], 'sudo_compound_command');
+      expect(transport.sudoPasswordAttempts, isEmpty);
+
+      final wrapped = await session.run(
+        'sudo-wrapped',
+        "sudo sh -c 'cd /app && systemctl restart nginx'",
+        sudoSecret: utf8.encode('synthetic-sudo-secret'),
+      );
+      expect(wrapped['status'], 'accepted');
+      await _settle();
+      expect(
+        session.status(runId: 'sudo-wrapped')['run'],
+        containsPair('exitCode', 0),
+      );
+      expect(transport.sudoPasswordAttempts, ['synthetic-sudo-secret']);
+    },
+  );
+
   test('graceful close sends exit and closes transport input', () async {
     final transport = _FakePtyTransport();
     final session = SshSession(

@@ -15,6 +15,7 @@ import 'chiyo_programs.dart';
 import 'chiyo_request_templates.dart';
 import 'package:info_core/new_file_publish.dart' as file_publication;
 import 'device_credential_batch_host.dart';
+import 'ssh_session.dart';
 part 'chiyo_fill.dart';
 part 'chiyo_proposals.dart';
 part 'chiyo_reveal.dart';
@@ -899,6 +900,7 @@ class ChiyoCli {
       'unsupported_protocol' ||
       'browser_unavailable' ||
       'session_unavailable' ||
+      'unsupported_platform' ||
       'unsupported_tool_version' when status != 'ok' => 3,
       'target_unavailable' || 'destination_changed' when status != 'ok' => 5,
       'operation_conflict' ||
@@ -1213,6 +1215,14 @@ Map<String, Object?> chiyoProtocolFailureGuidance({
             };
     }
   }
+  if (commandPath == 'ssh run' &&
+      code == 'invalid_command' &&
+      data['reason'] == 'sudo_compound_command') {
+    return const {
+      'hint':
+          '带 --sudo-request 时 --command 只支持单条待提权命令，不能包含未加引号的 &&、||、;、| 或重定向；请先用普通 chiyo ssh run 切目录，再单独执行单条提权命令（或使用 sudo sh -c \'...\'）。',
+    };
+  }
   return const {};
 }
 
@@ -1246,7 +1256,13 @@ String chiyoProtocolFailureMessage({
       '检测到修饰键正被按下，已安全中止填写；请松开按键后重试。',
     2 when code == 'input_rejected' && commandPath.startsWith('fill ') =>
       '该控件拒绝了本次填写。若重试仍失败且没有其他自动通道可用，对于字符串密码凭据可向用户说明原因并询问是否申请 chiyo credentials reveal 读取原文（私钥文件不支持读取原文）。',
+    2 when commandPath == 'ssh run' &&
+        code == 'invalid_command' &&
+        data['reason'] == 'sudo_compound_command' =>
+      '带 --sudo-request 时 --command 只支持单条待提权命令，不能包含未加引号的 &&、||、;、| 或重定向。同一会话会自动保留目录与环境变量，请先普通 chiyo ssh run 切目录或准备文件，再单独执行单条提权命令（确需多步提权请改用 sudo sh -c \'...\'）。',
     2 => '内容或参数未通过检查；请查看返回的字段说明。',
+    3 when code == 'unsupported_platform' =>
+      '当前操作系统暂不支持本机凭据执行宿主（当前支持 Windows 与 macOS）。',
     3 when code == 'access_denied' =>
       '系统未允许访问填写目标（macOS 请在「系统设置 → 隐私与安全性 → 辅助功能」开启知予权限；Windows 请检查目标窗口是否处于更高权限）。请先在 App「设置 → 凭据填写」检查系统权限后重试；若无法授权且凭据为字符串密码，可向用户说明并询问是否申请 chiyo credentials reveal 读取原文。',
     3 when code == 'browser_unavailable' =>

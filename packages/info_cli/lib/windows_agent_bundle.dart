@@ -22,6 +22,7 @@ class WindowsAgentBundle {
     'cli/template/references/information-files.md',
     'cli/template/references/information-file-intake.md',
     'cli/template/references/remote-connection.md',
+    'cli/template/references/ssh-sessions.md',
   };
   String _path(String path) => path.replaceAll('\\', '/').toLowerCase();
   Future<File> _file(String root, String relative) async {
@@ -53,7 +54,7 @@ class WindowsAgentBundle {
         return const AgentBundleObservation(status: 'manifest_missing');
       }
       final manifestFile = await _file(root, 'manifest.json');
-      // The fixed AWS distribution contains ~7,600 regular files.
+      // Keep a generous upper bound for large package manifests.
       const maxManifest = 8 * 1024 * 1024;
       if (await manifestFile.length() > maxManifest) {
         throw const FormatException('Manifest size');

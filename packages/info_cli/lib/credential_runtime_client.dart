@@ -19,7 +19,7 @@ Future<Process> _startCredentialProcess(
   Future<void> Function(int workerPid)? registerWorker,
 }) async {
   if (!Platform.isWindows && !Platform.isMacOS) {
-    throw const CredentialUseFailure('unsupported_tool_version');
+    throw const CredentialUseFailure('unsupported_platform');
   }
   final worker = await RuntimeWorkerCommand.resolve(
     workerExecutable: workerExecutable,
@@ -1127,7 +1127,7 @@ class _CredentialRuntimeExecutor extends _CredentialOutputStore {
     if (!Platform.isWindows &&
         !Platform.isMacOS &&
         client._usesDefaultCredentialStarter) {
-      throw const CredentialUseFailure('unsupported_tool_version');
+      throw const CredentialUseFailure('unsupported_platform');
     }
     if (operation != null) {
       final existing = await client._lookupCredentialOperation(operation);

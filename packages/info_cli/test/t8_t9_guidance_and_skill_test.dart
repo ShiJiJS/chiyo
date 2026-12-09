@@ -328,6 +328,30 @@ void main() {
       expect(sshKeyMsg, contains('无口令私钥'));
       expect(sshKeyMsg, contains('不支持读取原文'));
       expect(sshKeyMsg, isNot(contains('询问是否申请 chiyo credentials reveal')));
+
+      final sudoCompoundMsg = chiyoProtocolFailureMessage(
+        commandPath: 'ssh run',
+        code: 'invalid_command',
+        exitCode: 2,
+        data: const {'reason': 'sudo_compound_command'},
+      );
+      expect(sudoCompoundMsg, contains('单条待提权命令'));
+      expect(sudoCompoundMsg, contains("sudo sh -c '...'"));
+
+      final sudoCompoundGuidance = chiyoProtocolFailureGuidance(
+        commandPath: 'ssh run',
+        code: 'invalid_command',
+        exitCode: 2,
+        data: const {'reason': 'sudo_compound_command'},
+      );
+      expect(sudoCompoundGuidance['hint'], contains('单条待提权命令'));
+
+      final platformMsg = chiyoProtocolFailureMessage(
+        commandPath: 'exec run',
+        code: 'unsupported_platform',
+        exitCode: 3,
+      );
+      expect(platformMsg, contains('当前操作系统暂不支持本机凭据执行宿主'));
     },
   );
 

@@ -15,7 +15,7 @@ Choose the matching platform attachment on [Releases](https://github.com/ShiJiJS
 
 Mac development packages are locally signed and not notarized. An update may require you to allow Keychain access again; enter the system password yourself. Windows protects keys and private connection configuration with the current user's DPAPI and file permissions. Do not copy another computer's encrypted connection configuration.
 
-On first launch, local mode lets you save information and handle local AI requests without Docker. Use the matching bundled CLI and instructions for [AI integration (中文)](../integrations/codex/README.md).
+On first launch, local mode lets you save information and handle local AI requests without Docker. Use the matching bundled `chiyo` CLI and instructions in the [CLI reference (中文)](cli.md) and [bundled Skill (中文)](../integrations/skills/agent-info-access/SKILL.md).
 
 ## Deploy the optional Docker server
 

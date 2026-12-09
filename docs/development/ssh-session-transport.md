@@ -1,13 +1,12 @@
 # SSH session transport contract
 
-Implements #146 and the approved specification at `3231374c`. This contract does
-not narrow the interactive acceptance criteria.
+Implements #146 as revised by T2–T4 (#150, #151, #152) and [ADR0034](../adr/0034-app-hub-and-session-token.md).
 
 ## Ownership
 
 - Common/Mac chat owns `packages/info_cli/lib/ssh_session*.dart` except
   `ssh_session_windows.dart`, `chiyo_ssh.dart`, shared CLI/host/core/server wiring,
-  `scripts/ssh_session/remote_helper.py`, common tests, and this document.
+  common tests, and this document.
 - Windows chat owns `packages/info_cli/lib/ssh_session_windows.dart`,
   `packages/info_cli/windows/ssh_session/`,
   `packages/info_cli/test/ssh_session_windows*_test.dart`, and dedicated Windows
@@ -22,65 +21,53 @@ returning `SshTransportProcess`. Launch contains the exact OpenSSH executable,
 arguments, nonsecret environment, and a login challenge handler. No password is a
 launch argument or environment value.
 
-The process exposes `Stream<List<int>> output` (SSH stdout: helper protocol),
+The process exposes `Stream<List<int>> output` (SSH PTY stdout),
 `diagnostics` (SSH stderr), `Future<int> exitCode`, `send(List<int>)`,
-`closeInput()`, and `terminate()`. Common code serializes protocol writes. Platform
-code must not parse terminal prompts, retry, enqueue commands, or recognize output
-markers. It releases the private ASKPASS endpoint on termination.
+`closeInput()`, and `terminate()`. Common code serializes protocol writes, frames
+commands with random POSIX shell `START`/`END` markers, and filters known secrets
+from returned output. Platform code must not parse terminal prompts, retry, enqueue
+commands, or recognize output markers. It releases the private ASKPASS endpoint on
+termination.
 
 `SshLoginChallenge` binds a challenge ID and password prompt category to the
-verified SSH child process identity. Its handler returns secret bytes or null to
-refuse. Only that verified authentication receives the one-use response. Unknown,
-MFA, and private-key passphrase challenges fail explicitly until supported.
+verified SSH child process identity. Both password and `keyboard-interactive`
+login challenges are supported with three guards in the native ASKPASS helper:
+at most one password response per handshake (`ssh_login_challenge_repeated` on
+subsequent prompts), prompt keyword allowlist/blocklist (`ssh_login_challenge_unsupported`
+on 2FA/OTP/passphrase/password-change prompts), and strict host key verification
+(`StrictHostKeyChecking=yes`).
 
 Windows exports `WindowsSshTransportLauncher`; its constructor may require an
 explicit bundled helper path. It must run without a foreground terminal. Exact
 Dart declarations are in `ssh_session_transport.dart`.
 
-## Isolation gate and remote helper
+## Native PTY shell and zero remote helper
 
-The capability-checked Python 3 helper requires Bash, remote PTY/ioctl,
-kernel descendant subreaping (`prctl`), `/proc` child inspection, process identity
-inspection, and Unix peer credentials; missing capabilities fail
-explicitly without installing dependencies or checking an OS-name allowlist.
-OpenSSH uses a nonterminal byte channel with strict host verification. The helper
-allocates a real controlling PTY for one persistent Shell and enables Bash job
-control. SSH stdout carries JSON-lines frames; terminal output is base64 inside
-output events and cannot become a completion report.
+`sshSessionLaunch` opens a persistent remote PTY login shell (`ssh -tt`, `TERM=dumb`)
+directly through system OpenSSH with zero remote Python or Bash dependency, supporting
+standard Linux, macOS, OpenWrt (`ash`), and minimal Alpine (`sh`) targets. User
+`~/.ssh/config`, `ProxyJump`, `ProxyCommand`, and `ssh-agent` remain enabled;
+`IdentitiesOnly=yes` is added only for `--auth publickey` launches.
 
-The Shell reads commands from a separate pipe, never from its PTY. Each eval has
-stdin/stdout/stderr redirected to the controlling PTY; completion goes to the
-Shell's original stdout pipe, outside those redirections. Input frames bind runId;
-a single-threaded broker closes the input gate and flushes queued PTY input both
-at completion and before admitting another run. Thus a late input cannot become
-a Shell command or the next program's input. Before reuse the broker freezes the Shell and checks kernel child lists, with
-subreaper adoption covering orphaned/setsid descendants. Any remaining run
-descendant makes the session unusable: its actual command exit code is preserved,
-new runs/inputs are refused, and the connection remains for inspection and
-explicit close. It does not kill a business daemon in order to reuse the Shell.
-Ctrl+C targets the terminal foreground group; the persistent Shell handles
-INT and survives. Deliberately changing job control, traps, or control descriptors
-can invalidate the session; this is not a sandbox against the approved account.
+Each `run` wraps a single POSIX shell command block between random nonce markers
+(`__CHIYO_START_<nonce>__` and `__CHIYO_END_<nonce>__:<exitCode>__`) so working
+directory (`cd`) and shell environment (`export`) persist across runs while exit
+codes and output boundaries are parsed reliably on the local host. Interactive
+prompts (`y/n`) accept bounded `input`, and `interrupt` sends `Ctrl+C` (`0x03`)
+with a bounded exit-code probe.
 
-The helper is a connection child, not a permanent remote service. It changes no
-sudoers/SSH settings and installs no software. Its reviewable code and nonsecret
-session files occupy a private temporary directory, removed on exit. Secrets use
-memory and dedicated pipes, never files. Missing capabilities fail explicitly.
-This does not isolate the helper from deliberately hostile code with the same
-remote account's existing authority.
+## sudo gate (`sudo -S -p`)
 
-## sudo gate
+When a run is paired with an approved `sudo` credential (`--sudo-request`), the
+session host strips a leading `sudo` keyword, rejects unquoted compound shell
+operators (`;`, `&&`, `||`, `|`, `<`, `>`), and wraps the single command as
+`sudo -S -p "__CHIYO_SUDO_<nonce>__" <command>`.
 
-Never inject based on `Password:` terminal text. The session defines `sudo` (also `chiyo_sudo`) as a managed Shell function,
-so ordinary `sudo command` needs no Agent-written ASKPASS script. It invokes the
-verified system `sudo -A`. The broker itself starts and holds that exact
-process; run-owned wrappers cannot register a PID. A session ASKPASS helper with a dedicated receive channel bound to
-runId, the requesting process, and one authentication action. Verify the receiver
-is still alive before requesting/rechecking authorization and sending one reply.
-The channel closes after that action; neither the business program nor Shell
-reads it. Ordinary sudo TTY prompts do not become managed credential receivers.
-The common implementation will define the exact managed invocation syntax and
-capability. No real credential delivery precedes proof of this property.
+The local PTY state machine watches for that exact random prompt nonce and writes
+the password followed by `\n` at most once (re-checking live authorization immediately
+before sending, cancelling with EOF `0x04` on any second prompt, and skipping password
+delivery entirely when remote `sudo` is cached). All returned output passes through
+`CredentialOutputFilter` so terminal echo never leaks the password into Agent context.
 
 ## Common responsibilities
 
@@ -99,11 +86,6 @@ Paramiko, the built native helper, and real system OpenSSH. From
 `packages/info_cli`, set `CHIYO_SSH_TEST_HELPER` and
 `CHIYO_SSH_AUTH_TEST_PYTHON` to those absolute executables, then run
 `dart test test/ssh_session_authentication_test.dart`. It skips when either
-explicit prerequisite is absent.
-
-The positive control offers keyboard-interactive with the same text as a login
-password prompt and returns no secret. The production launch must reject that
-authentication method before any challenge or credential claim. The audit records
-only attempt counts; no fixture password, real server, or system SSH setting is
-used. `ssh_session_launch_test.dart` separately checks OpenSSH's actual config
-parsing for material paths containing spaces and literal percent characters.
+explicit prerequisite is absent. `ssh_session_launch_test.dart` separately checks
+OpenSSH's actual config parsing for material paths containing spaces and literal
+percent characters.

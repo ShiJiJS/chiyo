@@ -24,6 +24,9 @@ class MacAgentBundle {
     'cli/template/SKILL.md',
     'cli/template/references/credential-use.md',
     'cli/template/references/information-files.md',
+    'cli/template/references/information-file-intake.md',
+    'cli/template/references/remote-connection.md',
+    'cli/template/references/ssh-sessions.md',
   ];
   static const embeddedDirectory = 'Resources/AgentIntegration';
   static final embeddedFiles = requiredFiles

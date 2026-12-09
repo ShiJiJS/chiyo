@@ -52,14 +52,6 @@ cd packages/info_core
 python3 scripts/qa/package-macos-isolated.py build/macos-adaptation/my-release
 ```
 
-构建器验证签名、载荷、配套 CLI 和加密存储。源码检查、打包检查和实际系统交互分别验收；任务状态以 [GitHub Issues](https://github.com/ShiJiJS/chiyo/issues) 为准。
-
-生成独立 Codex 运行材料：
-
-```sh
-./scripts/dev-macos.sh bundle /absolute/new/codex-bundle
-```
-
-这只准备材料。接入说明见 [Mac 接入](../../integrations/codex/MACOS-INTEGRATION.md) 和 [服务端版接入](../../integrations/codex/REMOTE-INTEGRATION.md)。
+构建器验证签名、载荷、配套通用 `chiyo` CLI（`schemaVersion: 3`）和加密存储。接入与命令说明见 [CLI 命令](../cli.md) 与 [Mac 包说明](../../integrations/macos/README.md)；任务状态以 [GitHub Issues](https://github.com/ShiJiJS/chiyo/issues) 为准。
 
 截图、日志和一次性检查产物放在 `build/`，任务结束后清理；个人资料、备份和已安装的运行材料单独管理。

@@ -114,8 +114,14 @@ extension _ChiyoSsh on ChiyoCli {
       input['runId'] = o['run'];
     }
     if (action == 'run') {
-      input['text'] = _required(i, 'command');
+      final commandText = _required(i, 'command');
+      input['text'] = commandText;
       if (o['sudo-request'] != null) {
+        if (isCompoundSshSudoCommand(commandText)) {
+          throw const ChiyoUsageFailure(
+            '带 --sudo-request 时 --command 只支持单条待提权命令，不能包含未加引号的 &&、||、;、| 或重定向。同一会话会自动保留目录与环境变量，请先普通 chiyo ssh run 切目录或准备文件，再单独执行提权命令（确需多步提权请改用 sudo sh -c \'...\'）。',
+          );
+        }
         input['sudoRequestId'] = _required(i, 'sudo-request');
       }
     }

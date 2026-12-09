@@ -77,19 +77,19 @@ void main() {
     'declared extra Skill references are verified and undeclared or changed references are rejected',
     () async {
       final added = await file(
-        'cli/template/references/remote-connection.md',
+        'cli/template/references/extra-reference.md',
       ).create();
-      await added.writeAsString('synthetic remote connection instructions');
+      await added.writeAsString('synthetic extra reference instructions');
       expect((await probe.read()).verified, false);
       (manifest['files'] as List).add({
-        'path': 'cli/template/references/remote-connection.md',
+        'path': 'cli/template/references/extra-reference.md',
         'bytes': await added.length(),
         'mode': (await added.stat()).mode & 0xfff,
         'sha256': sha256.convert(await added.readAsBytes()).toString(),
       });
       await writeManifest();
       expect((await probe.read()).verified, true);
-      await added.writeAsString('modified remote connection instructions');
+      await added.writeAsString('modified extra reference instructions');
       expect((await probe.read()).verified, false);
     },
   );

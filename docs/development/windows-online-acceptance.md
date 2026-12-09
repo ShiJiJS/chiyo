@@ -1,4 +1,6 @@
-# Windows 联网包连续核对
+# Windows 联网包连续核对（历史基线参考）
+
+> **说明**：本文件为早期 0.4.x 联网包验收基线，其中的固定 GH/AWS 载荷、Codex hooks 及旧工单状态已被 T1–T9 架构重构（#148–#157，[ADR0034](../adr/0034-app-hub-and-session-token.md)）更新。现行交付检查请以 `scripts/test-windows-package.ps1` 与 [windows-delivery.md](windows-delivery.md) 为准。
 
 本文件是检查范围。实际已通过/未通过及候选 SHA 见本次交付记录，不能用旧版本的通过数代替当前包。
 

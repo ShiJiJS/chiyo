@@ -159,7 +159,7 @@ class CredentialExecutionHost {
       if (!Platform.isWindows && !Platform.isMacOS) {
         return Map.from(
           const CredentialUseFailure(
-            'unsupported_tool_version',
+            'unsupported_platform',
           ).toJson(protocolVersion: input['protocolVersion'] == 2 ? 2 : 1),
         );
       }

@@ -66,7 +66,7 @@ AI 提交修改后，先对照原内容和拟修改内容，再决定是否保�
 | **Skill** | 配套使用说明，指导 AI 如何调用 CLI；具体模板和示例从当前运行的软件查询 |
 | **服务器** | 可选，Docker 自行部署到 NAS 或 Linux 主机，保存同步资料并持续接收申请 |
 
-CLI 与 Skill 随开发包提供，接入步骤见[AI 接入说明](integrations/codex/README.md)。Skill 不替代审批，Agent 的设备接入凭证也没有用户的管理权限。
+CLI 与 Skill 随开发包提供，接入与命令说明见 [CLI 命令](docs/cli.md) 与 [随包 Skill](integrations/skills/agent-info-access/SKILL.md)。Skill 不替代审批，Agent 的聊天会话令牌也没有用户的管理权限。
 
 ## 数据保存
 
@@ -79,7 +79,7 @@ CLI 与 Skill 随开发包提供，接入步骤见[AI 接入说明](integrations
 - [安装、Docker 部署与连接](docs/deployment.md) · [English](docs/deployment.en.md)
 - [资料、提案、审批和同步的使用方式](docs/usage.md)
 - [Agent 怎样把密码填进网页和应用：PDF 图解](docs/explainers/credential-filling/credential-filling.pdf) · [交互版](docs/explainers/credential-filling/README.md)
-- [AI / Codex 接入](integrations/codex/README.md) · [CLI 命令](docs/cli.md)
+- [AI 接入与 Skill](integrations/skills/agent-info-access/SKILL.md) · [CLI 命令](docs/cli.md)
 - [开发入口与仓库结构](docs/development/README.md) · [完整文档导航](docs/README.md)
 
 图解说明 Agent 如何定位密码框、申请使用密码，以及浏览器和 Mac／Windows 原生应用怎样执行填写。PDF 可直接在 GitHub 预览或下载，Mac 与 Windows 的示例均已展开。体验交互版时，下载或克隆仓库，用浏览器打开 [docs/explainers/credential-filling/index.html](docs/explainers/credential-filling/index.html)，并保留同目录的配套文件；GitHub 上的 HTML 文件显示为源码。

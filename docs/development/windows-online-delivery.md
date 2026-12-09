@@ -11,7 +11,7 @@
 1. 对照 ZIP 旁的 .sha256 核对归档。
 2. 启动 app/info_desktop.exe。新配置可以使用本地资料库；连接 NAS 时填写现有服务的 HTTPS 地址、管理 Token 和证书。程序固定服务器身份；地址、证书或身份不符时先核对原配置。
 3. 配置默认位于 %APPDATA%/Chiyo/online，由当前用户 DPAPI 和私有 ACL 保护。已有配置会正常重连；不要把另一台电脑的加密文件当作本机登记。
-4. App 连接成功后自动准备本机独立 Agent 配置，再按 [Codex 接入说明](CODEX-INTEGRATION.md) 准备运行目录。管理 Token 不交给 Agent。
+4. App 运行后发布本机回环入口 `app-endpoint.json`，AI Agent 统一通过同包 `chiyo.exe`（见 [CLI 命令](../cli.md) 与随包 `template/SKILL.md`）申请轻量 `sessionToken` 访问；管理 Token 始终留在 App，不交给 Agent。
 
 已有 NAS 配置继续使用原服务，不会在升级时用空本地库替换服务器资料。启用本地副本和同步时先完成初次同步；双方都有不同资料时保留双方内容，先备份再选择空目标。不要自动导入旧 Windows 测试库，也不要复制其他电脑的数据库密钥。
 
@@ -25,7 +25,7 @@
 
 - 在信息库管理资料、目录、标签、关联和回收，点击搜索框查找。Agent 修改资料提交提案，由主人在原页面整份核对后保存。
 - 访问申请按字段、附件版本和期限批准。普通附件可由 Agent 领取本机受管副本，用完释放；系统打开产生的临时副本按原登记回收。主人自行另存的文件不会因此删除。
-- Token、SSH 私钥和 AWS 文件经批准后交给当前电脑的获批程序，普通读取不会返回凭据原文。GH 2.102.0、AWS CLI 2.38.1 在 tools 随包提供，SSH 使用系统 OpenSSH；“设置”与 CLI 能力查询显示实际路径和不可用原因。使用时仍核对版本及文件身份。
+- Token、SSH 私钥和 AWS 文件经批准后交给当前电脑的获批程序（通用 `chiyo exec --via env / file / stdin` 与 `chiyo ssh`，已移除固定工具版本号硬锁与二进制 SHA-256 冻结），普通读取不会返回凭据原文。随包可附带常用工具载荷（如 GH / AWS CLI）及许可，SSH 使用系统 OpenSSH；使用时不再受限于固定小版本号。
 - 凭据设备执行要求 NAS 支持 Windows 绝对路径。修补候选源码为 a9eccb3c5746e8aaa932debdfa2e1af27e86d90e；本轮当前 NAS 的兼容与运行验收状态以交付记录为准，不能只因服务器声明通用设备能力就假定 Windows 流程已通过。
 - 凭据详情的申请和使用记录需要服务器提供对应只读查询接口（4b7bfc55d1a8af57259f3f4f00040c706457b2c2 起提供）。旧服务器会明确提示尚未提供该功能；更新运行版本按当次授权执行，不重建资料或现有连接。
 - “备份”独立保存恢复材料，再导出完整加密备份。已有文件不覆盖；恢复只允许空目标，保留历史不恢复旧许可、材料路径或受管副本。恢复前核对目标，NAS 原库不作为验证恢复目标。
@@ -35,7 +35,7 @@
 
 ## 包内容和检查
 
-app 为完整桌面程序、同版 worker 与原有辅助程序；cli 含统一 `chiyo`、五个保留兼容职责的 AOT 程序、模板及当前引用；tools 为固定官方 GH/AWS 完整载荷及许可。notices、tools/notices 与 provenance 保存第三方许可、依赖锁和工具来源。
+app 为完整桌面程序、同版 worker 与原生辅助程序；cli 含统一 `chiyo.exe`、worker 及随包 Skill 模板（`schemaVersion: 3`）。notices 与 provenance 保存第三方许可、依赖锁和来源清单。
 
 diagnostics/bin/info-storage-check.exe 在新临时目录检查 SQLCipher/当前用户 DPAPI、重开和迁移，不打开实际资料库。运行时保留 diagnostics/lib。
 

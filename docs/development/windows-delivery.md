@@ -1,6 +1,6 @@
 # Windows 构建、安装与清理
 
-Windows x64 开发包包含完整桌面程序、CLI、worker、固定 GH/AWS 工具、依赖许可和来源清单。构建要求固定 Flutter SDK、Windows C++ 工具链及 Python。
+Windows x64 开发包包含完整桌面程序、通用 `chiyo` CLI、worker、原生辅助程序、依赖许可和来源清单。构建要求固定 Flutter SDK、Windows C++ 工具链及 Python。
 
 ## 从源码构建
 
@@ -24,7 +24,7 @@ Windows 固定安装位置为 `C:\Software\AgentInfoManage`：`current` 保存�
 
 声明统一入口的新版包包含 `cli/chiyo.exe`，安装器调用同包登记工具更新公开运行目录，并把固定的 `current/cli` 路径幂等加入当前用户 PATH；系统 PATH 和其他条目保持。安装器所在进程立即能发现命令，并通知系统环境变化。已经运行的宿主可能仍持有旧环境，可继续使用公开运行描述中的绝对 `cliPath`，无需等待用户重启宿主。`register-windows-cli.ps1 -WhatIf` 只核对安装身份并预览登记，不写环境。
 
-`chiyo`、旧 `info`/`info-codex`、hook、准备工具及 worker 同源编译并随包交付；旧入口保持原协议和宿主职责，不把旧 JSON-lines 命令隐式重解释成新子命令。仅产包不修改用户 PATH、公开登记或聊天配置。
+通用 `chiyo.exe`、worker、原生辅助程序与随包 Skill 模板同源编译并随包交付（`schemaVersion: 3`，不再包含特定宿主专属二进制或 hooks）。仅产包不修改用户 PATH、公开登记或聊天配置。
 
 安装后通过桌面“知予”快捷方式启动正式 App，再从 Codex 调用 CLI。Windows MSIX 版 Codex 直接以子进程运行 App 时，曾将新建的本机填写服务目录重定向到 Codex 的 `LocalCache`，触发路径身份校验失败；通过桌面快捷方式启动后，普通 Codex CLI 的连接已通过实测。验收时用全新、未授权的诊断会话检查 `doctor` 的 `fill.appAvailable` 及所需 provider，再结束诊断会话；`targetChecked=false` 只表示尚未检查具体输入框，不能作为实际填写成功的证明。
 
@@ -45,7 +45,7 @@ SDK 工具的可执行文件可能位于共享 SDK，进程路径不能反映其
 ## 使用和接入
 
 - [联网包使用说明](windows-online-delivery.md)
-- [Codex 接入](windows-codex-integration.md)
+- [CLI 命令与接入](../cli.md)
 - [连续核对范围](windows-online-acceptance.md)
 - [本机开发环境](windows-local-setup.md)
 

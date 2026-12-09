@@ -1,4 +1,6 @@
-# 凭据运行协议 v1（D0 冻结）
+# 凭据运行协议 v1（历史归档 · 已被 ADR0034 取代）
+
+> **历史归档文档**：本文保留早期 v1 一次启动契约用于旧历史记录兼容，其中的固定工具接收器（`gh_token`、`ssh_identity`、`aws_shared_credentials`）、版本号硬锁及二进制哈希冻结已在 T1–T9 重构（#148–#157，[ADR0034](../adr/0034-app-hub-and-session-token.md)）中淘汰。现行用法请以 [CLI 参考](../cli.md) 与 `integrations/skills/agent-info-access/` 为准。
 
 2026-10-17 冻结。本文保留 v1 一次启动契约，用于旧客户端与历史记录兼容，不作为当前功能清单或平台进度。当前授权复用见[协议 v2](runtime-protocol-v2.md)，命令使用见 [CLI 参考](../cli.md)，普通附件与焦点填充分别由对应合同定义。旧 v1 一次性证明不能升级为多次授权。执行归属见 ADR0009，后续替代范围见 ADR0010–0012。
 

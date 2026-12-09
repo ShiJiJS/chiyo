@@ -67,7 +67,7 @@ Docker 安装和环境变量见[部署手册](../deployment.md)，接口与源�
 
 - [Mac 构建与接入](macos-local-setup.md#构建与接入)
 - [Windows 打包、安装与清理](windows-delivery.md)
-- [Windows 运行包说明](windows-online-delivery.md)及[接入说明](windows-codex-integration.md)
+- [Windows 运行包说明](windows-online-delivery.md) · [CLI 命令](../cli.md)
 - [联合服务与 Mac 构建工具](../../scripts/package-server-first-stage.py)：固定源码、镜像和客户端交付
 
 品牌资源保存在 `apps/desktop/assets/branding/`，App 顶栏与 Mac 图标使用现有 PNG 尺寸。更新 Windows 图标时运行 `python3 scripts/sync-windows-app-icon.py`，沿用已确认的 PNG，不重新绘制旧图案。

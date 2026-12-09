@@ -66,7 +66,7 @@ Changing mode does not move old requests or copy active chat permissions. New ch
 | **Skill** | Explain how the AI should use the CLI; available templates and examples come from the running software |
 | **Server** | Optional Docker deployment on your NAS or Linux host; stores synchronized information and receives requests independently |
 
-The CLI and Skill are included in development packages. Follow the [AI integration guide (中文)](integrations/codex/README.md). A Skill does not grant access, and an Agent device credential does not provide owner management privileges.
+The CLI and Skill are included in development packages. Follow the [CLI reference (中文)](docs/cli.md) and [bundled Skill (中文)](integrations/skills/agent-info-access/SKILL.md). A Skill does not grant access, and a chat session token does not provide owner management privileges.
 
 ## Data storage
 
@@ -79,7 +79,7 @@ Keep encrypted backups and recovery keys separately. See [installation and deplo
 - [Installation, Docker deployment, and connection](docs/deployment.en.md) · [简体中文](docs/deployment.md)
 - [Information, proposals, approvals, and sync (中文)](docs/usage.md)
 - [How Agents fill passwords in websites and apps: PDF explainer (中文)](docs/explainers/credential-filling/credential-filling.pdf) · [Interactive version (中文)](docs/explainers/credential-filling/README.md)
-- [AI / Codex integration (中文)](integrations/codex/README.md) · [CLI reference (中文)](docs/cli.md)
+- [AI integration Skill (中文)](integrations/skills/agent-info-access/SKILL.md) · [CLI reference (中文)](docs/cli.md)
 - [Development and repository layout (中文)](docs/development/README.md) · [Documentation index](docs/README.md)
 
 The explainer shows how an Agent locates a password field, requests approval, and fills it through browser or native Mac/Windows interfaces. Preview or download the PDF on GitHub; both Mac and Windows examples are expanded. For the interactive version, download or clone the repository and open [docs/explainers/credential-filling/index.html](docs/explainers/credential-filling/index.html) in a browser and keep its companion files in place. GitHub displays HTML files as source code.

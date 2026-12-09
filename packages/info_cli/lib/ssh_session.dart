@@ -75,6 +75,53 @@ String? _stripLeadingSudo(String command) {
   return stripped.isEmpty ? null : stripped;
 }
 
+bool _containsTopLevelShellOperator(String command) {
+  var inSingleQuote = false;
+  var inDoubleQuote = false;
+  var escaped = false;
+  for (var i = 0; i < command.length; i++) {
+    final code = command.codeUnitAt(i);
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inSingleQuote) {
+      if (code == 39 /* ' */) inSingleQuote = false;
+      continue;
+    }
+    if (inDoubleQuote) {
+      if (code == 92 /* \ */) {
+        escaped = true;
+      } else if (code == 34 /* " */) {
+        inDoubleQuote = false;
+      }
+      continue;
+    }
+    if (code == 92 /* \ */) {
+      escaped = true;
+    } else if (code == 39 /* ' */) {
+      inSingleQuote = true;
+    } else if (code == 34 /* " */) {
+      inDoubleQuote = true;
+    } else if (code == 59 /* ; */ ||
+        code == 124 /* | */ ||
+        code == 38 /* & */ ||
+        code == 60 /* < */ ||
+        code == 62 /* > */ ||
+        code == 10 /* \n */ ||
+        code == 13 /* \r */) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Returns true when [command] contains unquoted top-level shell operators
+/// (such as `&&`, `||`, `;`, `|`, `<`, `>`, or newlines) that cannot be safely
+/// wrapped by a single outer `sudo -S -p` invocation.
+bool isCompoundSshSudoCommand(String command) =>
+    _containsTopLevelShellOperator(command);
+
 /// A resident, native-PTY SSH shell session with zero remote Python dependency.
 /// All transport writes are serialized, every mutation is authorized immediately
 /// before writing, commands are framed by random POSIX shell boundary markers,
@@ -591,6 +638,12 @@ class SshSession {
       if (sudoSecret.isEmpty ||
           sudoSecret.any((b) => b == 0 || b == 10 || b == 13)) {
         return _remember(operation, {'status': 'invalid_credential'});
+      }
+      if (isCompoundSshSudoCommand(command)) {
+        return _remember(operation, {
+          'status': 'invalid_command',
+          'reason': 'sudo_compound_command',
+        });
       }
       final stripped = _stripLeadingSudo(command);
       if (stripped == null) {

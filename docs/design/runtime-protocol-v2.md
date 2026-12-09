@@ -1,4 +1,6 @@
-# 凭据复用协议v2 · #33实施合同
+# 凭据复用协议 v2（历史归档 · 已被 ADR0034 取代）
+
+> **历史归档文档**：本文记录早期 v2 复用协议设计，其中的固定工具接收器（`gh_token`、`ssh_identity`、`aws_shared_credentials`）与二进制哈希冻结已在 T1–T9 重构（#148–#157，[ADR0034](../adr/0034-app-hub-and-session-token.md)）中淘汰，由通用 `chiyo exec` 与原生 PTY `chiyo ssh` 取代。现行用法请以 [CLI 参考](../cli.md) 与 `integrations/skills/agent-info-access/` 为准。
 
 2026-10-19，实施合同，核心操作账本、CLI、schema17/备份6及Flutter复用流程已接通，Windows功能验收已完成，见[完成记录](https://github.com/ShiJiJS/chiyo/issues/33)；v1历史事实保留。Windows生产DesktopBootstrap显式启用v2，新CLI省略版本时的申请/操作默认使用2；AgentServer的底层测试入口仍可不启用，以验证旧服务明确拒绝。以实际capabilities为准，不把旧0.4.0+8预览当成新包。#36已冻结普通附件合同，附件能力在#37实施，不提前宣告附件或焦点填充可用。
 

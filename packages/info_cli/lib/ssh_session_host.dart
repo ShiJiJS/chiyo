@@ -206,6 +206,12 @@ class SshSessionHost {
           try {
             final sudoRequest = input['sudoRequestId'] as String?;
             if (sudoRequest != null) {
+              if (isCompoundSshSudoCommand(input['text'] as String)) {
+                return {
+                  'status': 'invalid_command',
+                  'reason': 'sudo_compound_command',
+                };
+              }
               return await _operate(
                 entry,
                 input,

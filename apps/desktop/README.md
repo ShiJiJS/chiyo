@@ -7,4 +7,4 @@ Flutter macOS / Windows App，负责信息库、录入提案、访问审批、�
 - [安装与部署](../../docs/deployment.md) · [使用指南](../../docs/usage.md)
 - [仓库结构与开发](../../docs/development/README.md) · [界面约定](../../docs/development/ui.md)
 - [Mac 开发](../../docs/development/macos-local-setup.md) · [Windows 开发](../../docs/development/windows-local-setup.md)
-- [AI 接入](../../integrations/codex/README.md) · [服务维护](../server/OPERATIONS.md)
+- [CLI 与 AI 接入](../../docs/cli.md) · [服务维护](../server/OPERATIONS.md)

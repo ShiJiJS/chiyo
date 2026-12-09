@@ -87,21 +87,30 @@ class _WindowsSshTransport implements SshTransportProcess {
     _process.stdout.listen(
       _receive,
       onError: (_) => _fail('ssh_broker_io_failed'),
+      onDone: () async {
+        await _process.exitCode;
+        _ended = true;
+        if (!_ready.isCompleted) {
+          _ready.completeError(
+            SshTransportFailure(_failure ?? 'ssh_broker_lost'),
+          );
+        }
+        if (_output.hasListener) {
+          await _output.close();
+        } else {
+          unawaited(_output.close());
+        }
+        if (_diagnostics.hasListener) {
+          await _diagnostics.close();
+        } else {
+          unawaited(_diagnostics.close());
+        }
+        if (!_exit.isCompleted) _exit.complete(_reportedExit ?? 255);
+      },
     );
     // The broker never writes secrets or OS errors to stderr. Keep this stream
     // drained, but do not expose unframed accidental diagnostics to callers.
     _process.stderr.drain<void>();
-    _process.exitCode.then((_) {
-      if (!_ready.isCompleted) {
-        _ready.completeError(
-          SshTransportFailure(_failure ?? 'ssh_broker_lost'),
-        );
-      }
-      if (!_exit.isCompleted) _exit.complete(255);
-      _ended = true;
-      _output.close();
-      _diagnostics.close();
-    });
   }
 
   final Process _process;
@@ -113,6 +122,7 @@ class _WindowsSshTransport implements SshTransportProcess {
   final _pending = BytesBuilder(copy: false);
   Future<void> _writes = Future.value();
   bool _ended = false, _inputClosed = false, _challenged = false;
+  int? _reportedExit;
   String? _failure;
   Uint8List _buffer = Uint8List(0);
 
@@ -176,11 +186,9 @@ class _WindowsSshTransport implements SshTransportProcess {
       } else if (type == 0x13) {
         unawaited(_answer(payload));
       } else if (type == 0x14 && payload.length == 4) {
-        if (!_exit.isCompleted) {
-          _exit.complete(
-            ByteData.sublistView(payload).getUint32(0, Endian.little),
-          );
-        }
+        _reportedExit = ByteData.sublistView(
+          payload,
+        ).getUint32(0, Endian.little);
       } else if (type == 0x15) {
         _fail(utf8.decode(payload, allowMalformed: true));
       } else {
