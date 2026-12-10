@@ -149,6 +149,7 @@ void main() {
       await t.pumpAndSettle();
       final missingPassword = find.text('请填写密码，整份内容齐全后保存。');
       expect(missingPassword, findsOneWidget);
+      expect(find.text('待补填密码（2）'), findsOneWidget);
       final first = model.detail!.items[0].id,
           second = model.detail!.items[1].id;
       Finder input(String item) =>
@@ -180,7 +181,11 @@ void main() {
       await t.pumpAndSettle();
       expect(model.canConfirm, false);
       expect(missingPassword, findsOneWidget);
-      await tab(second);
+      expect(find.text('待补填密码（1）'), findsOneWidget);
+      // Tapping the sticky-bar missing-password button jumps directly to the next missing tab.
+      await t.tap(find.text('待补填密码（1）'));
+      await t.pumpAndSettle();
+      expect(model.activeItemId, second);
       expect(input(first), findsNothing);
       await t.ensureVisible(changeLocation);
       await t.tap(changeLocation);
@@ -195,8 +200,7 @@ void main() {
       await t.pumpAndSettle();
       expect(model.canConfirm, true);
       expect(missingPassword, findsNothing);
-      expect(model.canQueueConfirm, false);
-      expect(model.queueForBatch(WorkspaceProposalAction.confirm), false);
+      expect(find.textContaining('待补填密码'), findsNothing);
       expect(repo.managedCredentials, isEmpty);
       expect(repo.items, isEmpty);
       await tab(first);

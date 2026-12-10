@@ -52,6 +52,7 @@ class ApprovalsController extends ChangeNotifier {
   WorkspaceApprovalFilter filter = WorkspaceApprovalFilter.pending;
   int offset = 0, limit = 20, _generation = 0;
   String? selection, notice;
+  String? lastHandledId, lastHandledTitle;
   String? _explicitTarget;
   bool loading = false,
       reading = false,
@@ -269,7 +270,8 @@ class ApprovalsController extends ChangeNotifier {
   WorkspaceApprovalChange? _command;
   bool get uncertain => writeFailure?.code == 'unknown_outcome';
   bool get frozen => busy || uncertain;
-  ApprovalDraft? get draft => selection == null ? null : _drafts[selection];
+  ApprovalDraft? get draft =>
+      detail == null ? _drafts[selection] : _drafts[detail!.request.id];
   bool get needsReview =>
       detail != null && draft?.reviewToken != detail!.reviewToken;
   bool get canDecide =>
@@ -278,6 +280,7 @@ class ApprovalsController extends ChangeNotifier {
       !reading &&
       readFailure == null &&
       detail != null &&
+      selection == detail!.request.id &&
       detail!.decisionUnavailableReason == null &&
       !needsReview &&
       writeFailure?.code != 'conflict';
@@ -299,8 +302,8 @@ class ApprovalsController extends ChangeNotifier {
     }
     final generation = ++_generation;
     loading = !background || results == null;
-    readFailure = null;
-    _notify();
+    if (!background) readFailure = null;
+    if (loading) _notify();
     try {
       var found = await source.query(
         WorkspaceApprovalQuery(
@@ -367,8 +370,9 @@ class ApprovalsController extends ChangeNotifier {
       }
       if (selection != found.selection) {
         notice = null;
+        lastHandledId = null;
+        lastHandledTitle = null;
         writeFailure = null;
-        detail = null;
         detailScroll = 0;
       }
       results = found;
@@ -376,12 +380,14 @@ class ApprovalsController extends ChangeNotifier {
       selection = found.selection;
       if (selection == null) {
         detail = null;
+        readFailure = null;
         return;
       }
       reading = !background || detail == null;
-      _notify();
+      if (reading) _notify();
       final current = await source.read(selection!);
       if (_closed || generation != _generation) return;
+      readFailure = null;
       detail = current;
       if (accepted ||
           _drafts[selection] == null ||
@@ -405,6 +411,8 @@ class ApprovalsController extends ChangeNotifier {
   Future<void> open(String id) async {
     if (frozen || _closed) return;
     _explicitTarget = id;
+    lastHandledId = null;
+    lastHandledTitle = null;
     if (selection != id) {
       detail = null;
       detailScroll = 0;
@@ -418,15 +426,21 @@ class ApprovalsController extends ChangeNotifier {
     await load();
   }
 
+  Future<void> openLastHandled() async {
+    final id = lastHandledId;
+    if (id == null || frozen || _closed) return;
+    await open(id);
+  }
+
   Future<void> select(String id) async {
     if (frozen || _closed) return;
     _explicitTarget = null;
     selection = id;
-    detail = null;
-    detailScroll = 0;
     readFailure = null;
     writeFailure = null;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     final generation = ++_generation;
     loading = false;
     reading = true;
@@ -435,6 +449,7 @@ class ApprovalsController extends ChangeNotifier {
       final current = await source.read(id);
       if (_closed || generation != _generation) return;
       detail = current;
+      detailScroll = 0;
       if (current.request.state != WorkspaceApprovalState.pending) {
         _drafts[id] = ApprovalDraft(current);
       } else {
@@ -459,6 +474,8 @@ class ApprovalsController extends ChangeNotifier {
     _explicitTarget = null;
     keyword = text;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     offset = 0;
     selection = null;
     listScroll = 0;
@@ -470,6 +487,8 @@ class ApprovalsController extends ChangeNotifier {
     _explicitTarget = null;
     filter = value;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     offset = 0;
     selection = null;
     listScroll = 0;
@@ -481,6 +500,8 @@ class ApprovalsController extends ChangeNotifier {
     _explicitTarget = null;
     offset = value;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     selection = null;
     listScroll = 0;
     await load();
@@ -560,19 +581,101 @@ class ApprovalsController extends ChangeNotifier {
   }
 
   Future<void> _finished(WorkspaceApprovalReceipt receipt) async {
-    busy = false;
+    final handledId = receipt.requestId;
+    final handledTitle = detail?.request.title;
+    final stayPending =
+        filter == WorkspaceApprovalFilter.pending && _explicitTarget == null;
+    String? nextSelection;
+    if (stayPending) {
+      final items = results?.items ?? const <WorkspaceApprovalSummary>[];
+      final oldIdx = items.indexWhere((x) => x.id == handledId);
+      final remaining = items.where((x) => x.id != handledId).toList();
+      if (remaining.isNotEmpty) {
+        nextSelection = oldIdx >= 0 && oldIdx < remaining.length
+            ? remaining[oldIdx].id
+            : remaining.last.id;
+      }
+    } else {
+      nextSelection = handledId;
+    }
+    final decisionNotice = switch (receipt.action) {
+      WorkspaceApprovalAction.approve =>
+        handledTitle != null && handledTitle.isNotEmpty
+            ? '已批准「$handledTitle」，本次决定已记录。'
+            : '本次决定已记录。',
+      WorkspaceApprovalAction.deny =>
+        handledTitle != null && handledTitle.isNotEmpty
+            ? '已拒绝「$handledTitle」，本次决定已记录。'
+            : '本次决定已记录。',
+      WorkspaceApprovalAction.revoke => '本次决定已记录。',
+    };
+    final generation = ++_generation;
     _command = null;
     writeFailure = null;
     _refreshPending = false;
-    _drafts.remove(receipt.requestId);
-    // The prior pending detail must not render after its draft is discarded.
-    // Query the committed decision before exposing a fresh detail/draft pair.
-    detail = null;
-    selection = receipt.requestId;
-    filter = WorkspaceApprovalFilter.all;
-    notice = '本次决定已记录。';
-    _notify();
-    await load(accepted: true);
+    try {
+      var found = await source.query(
+        WorkspaceApprovalQuery(
+          keyword: keyword,
+          filter: filter,
+          offset: offset,
+          limit: limit,
+        ),
+        keepSelection: nextSelection,
+      );
+      if (_closed || generation != _generation) return;
+      if (found.selectionIndex case final index?
+          when index < found.offset || index >= found.offset + limit) {
+        found = await source.query(
+          WorkspaceApprovalQuery(
+            keyword: keyword,
+            filter: filter,
+            offset: index ~/ limit * limit,
+            limit: limit,
+          ),
+          keepSelection: found.selection,
+        );
+        if (_closed || generation != _generation) return;
+      }
+      WorkspaceApprovalDetail? nextDetail;
+      if (found.selection != null) {
+        nextDetail = await source.read(found.selection!);
+        if (_closed || generation != _generation) return;
+      }
+      _drafts.remove(handledId);
+      results = found;
+      offset = found.offset;
+      selection = found.selection;
+      detail = nextDetail;
+      detailScroll = 0;
+      if (nextDetail != null) {
+        if (!stayPending ||
+            _drafts[nextDetail.request.id] == null ||
+            nextDetail.request.state != WorkspaceApprovalState.pending) {
+          _drafts[nextDetail.request.id] = ApprovalDraft(nextDetail);
+        }
+      }
+      readFailure = null;
+      lastHandledId = stayPending ? handledId : null;
+      lastHandledTitle = stayPending ? handledTitle : null;
+      notice = decisionNotice;
+      busy = false;
+      _notify();
+    } catch (e) {
+      if (!_closed && generation == _generation) {
+        _drafts.remove(handledId);
+        detail = null;
+        selection = stayPending ? nextSelection : handledId;
+        lastHandledId = stayPending ? handledId : null;
+        lastHandledTitle = stayPending ? handledTitle : null;
+        notice = decisionNotice;
+        readFailure = e is WorkspaceFailure
+            ? e
+            : const WorkspaceFailure('unavailable', '暂时无法读取审批，请重试。');
+        busy = false;
+        _notify();
+      }
+    }
   }
 
   Future<void> decide(
@@ -675,6 +778,9 @@ class ApprovalsController extends ChangeNotifier {
     _executionReads.clear();
     readFailure = writeFailure = null;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
+    _explicitTarget = null;
     _command = null;
     selection = null;
     detail = null;

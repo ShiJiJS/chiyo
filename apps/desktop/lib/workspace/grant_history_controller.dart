@@ -32,6 +32,7 @@ class GrantHistoryController extends ChangeNotifier {
   int? lastDays;
   int offset = 0, limit = 20, _generation = 0;
   String? selection, notice;
+  String? lastHandledId;
   String? _explicitTarget;
   double listScroll = 0, detailScroll = 0;
   bool loading = false, reading = false, _revoking = false, _closed = false;
@@ -45,6 +46,7 @@ class GrantHistoryController extends ChangeNotifier {
       !reading &&
       readFailure == null &&
       detail?.canRevoke == true &&
+      selection == detail!.summary.id &&
       linkedDecision &&
       decision.canDecide &&
       decision.detail!.reviewToken == detail!.reviewToken;
@@ -65,15 +67,18 @@ class GrantHistoryController extends ChangeNotifier {
 
   final _refresh = WorkspaceRefresh();
   Future<void> load({bool review = false, bool background = false}) =>
-      _refresh.run(() => _load(review: review), background: background);
+      _refresh.run(
+        () => _load(review: review, background: background),
+        background: background,
+      );
 
-  Future<void> _load({required bool review}) async {
+  Future<void> _load({required bool review, required bool background}) async {
     if (_closed) return;
     if (frozen) return;
     final generation = ++_generation;
-    loading = true;
-    readFailure = null;
-    _notify();
+    loading = !background || results == null;
+    if (!background) readFailure = null;
+    if (loading) _notify();
     try {
       var found = await source.query(_query(), keepSelection: selection);
       if (_closed || generation != _generation) return;
@@ -114,20 +119,22 @@ class GrantHistoryController extends ChangeNotifier {
         if (_closed || generation != _generation) return;
       }
       if (selection != found.selection) {
-        detail = null;
         detailScroll = 0;
+        lastHandledId = null;
       }
       results = found;
       offset = found.offset;
       selection = found.selection;
       if (selection == null) {
         detail = null;
+        readFailure = null;
         return;
       }
-      reading = true;
-      _notify();
+      reading = !background || detail == null;
+      if (reading) _notify();
       final current = await source.read(selection!);
       if (_closed || generation != _generation) return;
+      readFailure = null;
       detail = current;
       if (current.summary.requestId case final request?) {
         final expanded = decision.selection == request
@@ -165,18 +172,60 @@ class GrantHistoryController extends ChangeNotifier {
     selection = id;
     detail = null;
     notice = null;
+    lastHandledId = null;
     detailScroll = 0;
     await load();
+  }
+
+  Future<void> openLastHandled() async {
+    final id = lastHandledId;
+    if (id == null || frozen || _closed) return;
+    await open(id);
   }
 
   Future<void> select(String id) async {
     if (frozen || _closed) return;
     _explicitTarget = id;
     selection = id;
-    detail = null;
-    detailScroll = 0;
     notice = null;
-    await load();
+    lastHandledId = null;
+    readFailure = null;
+    final inPage =
+        results != null && results!.items.any((x) => x.id == id);
+    if (!inPage) {
+      detailScroll = 0;
+      await load();
+      return;
+    }
+    final generation = ++_generation;
+    loading = false;
+    reading = true;
+    _notify();
+    try {
+      final current = await source.read(id);
+      if (_closed || generation != _generation) return;
+      detail = current;
+      detailScroll = 0;
+      if (current.summary.requestId case final request?) {
+        final expanded = decision.selection == request
+            ? {...?decision.draft?.expanded}
+            : <String>{};
+        await decision.open(request);
+        decision.draft?.expanded.addAll(expanded);
+        if (_closed || generation != _generation) return;
+      }
+    } catch (error) {
+      if (!_closed && generation == _generation) {
+        readFailure = error is WorkspaceFailure
+            ? error
+            : const WorkspaceFailure('unavailable', '暂时无法读取授权历史，请重试。');
+      }
+    } finally {
+      if (!_closed && generation == _generation) {
+        reading = false;
+        _notify();
+      }
+    }
   }
 
   Future<void> search(String text) async {
@@ -187,6 +236,7 @@ class GrantHistoryController extends ChangeNotifier {
     offset = 0;
     listScroll = 0;
     notice = null;
+    lastHandledId = null;
     await load();
   }
 
@@ -213,6 +263,7 @@ class GrantHistoryController extends ChangeNotifier {
     offset = 0;
     listScroll = 0;
     notice = null;
+    lastHandledId = null;
     await load();
   }
 
@@ -221,17 +272,60 @@ class GrantHistoryController extends ChangeNotifier {
     offset = value;
     _explicitTarget = null;
     selection = null;
+    lastHandledId = null;
     listScroll = 0;
     await load();
   }
 
   Future<void> revoke() async {
     if (!canRevoke) return;
+    final revokedId = selection;
+    final stayActive = filter == WorkspaceGrantFilter.active;
+    String? nextSelection;
+    if (stayActive && revokedId != null) {
+      final items = results?.items ?? const <WorkspaceGrantSummary>[];
+      final oldIdx = items.indexWhere((x) => x.id == revokedId);
+      final remaining = items.where((x) => x.id != revokedId).toList();
+      if (remaining.isNotEmpty) {
+        nextSelection = oldIdx >= 0 && oldIdx < remaining.length
+            ? remaining[oldIdx].id
+            : remaining.last.id;
+      }
+    } else {
+      nextSelection = revokedId;
+    }
     _revoking = true;
     notice = null;
     _notify();
     try {
       await decision.decide(WorkspaceApprovalAction.revoke);
+      if (_closed || decision.uncertain || decision.writeFailure != null) {
+        return;
+      }
+      if (stayActive) {
+        final generation = ++_generation;
+        _explicitTarget = null;
+        var found = await source.query(_query(), keepSelection: nextSelection);
+        if (_closed || generation != _generation) return;
+        WorkspaceGrantDetail? nextDetail;
+        if (found.selection != null) {
+          nextDetail = await source.read(found.selection!);
+          if (_closed || generation != _generation) return;
+          if (nextDetail.summary.requestId case final request?) {
+            await decision.open(request);
+            if (_closed || generation != _generation) return;
+          }
+        }
+        results = found;
+        offset = found.offset;
+        selection = found.selection;
+        detail = nextDetail;
+        detailScroll = 0;
+        readFailure = null;
+        lastHandledId = revokedId;
+        notice = '已撤销授权。';
+        return;
+      }
     } finally {
       _revoking = false;
       _notify();
@@ -255,6 +349,7 @@ class GrantHistoryController extends ChangeNotifier {
     detail = null;
     readFailure = null;
     notice = null;
+    lastHandledId = null;
     keyword = '';
     filter = WorkspaceGrantFilter.all;
     kind = null;

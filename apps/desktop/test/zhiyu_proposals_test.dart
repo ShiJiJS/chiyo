@@ -16,7 +16,6 @@ import 'package:info_desktop/workspace/sample_workspace_source.dart';
 import 'package:info_desktop/workspace/workspace_source.dart';
 import 'package:info_desktop/workspace/workspace_entries.dart';
 import 'package:info_desktop/workspace/library_entries.dart';
-import 'package:info_desktop/workspace/proposal_batch.dart';
 import 'package:info_desktop/workspace/grant_history_page.dart';
 
 void main() {
@@ -40,7 +39,7 @@ void main() {
         return;
       }
       final m = model(t);
-      if (!m.loading && !m.reading && !m.busy && !m.batch.busy) {
+      if (!m.loading && !m.reading && !m.busy) {
         await t.pumpAndSettle();
         expect(t.takeException(), isNull);
         return;
@@ -77,24 +76,6 @@ void main() {
     );
     await tap(t, find.byKey(ValueKey('proposal-row-$id')));
     expect(model(t).selection, id);
-  }
-
-  Future<void> openBatch(WidgetTester t) async {
-    final target = find.byKey(const ValueKey('proposal-batch-open'));
-    if (target.evaluate().isEmpty) {
-      await t.scrollUntilVisible(
-        target,
-        300,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('proposal-list')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-        maxScrolls: 25,
-      );
-    }
-    await tap(t, target);
   }
 
   Future<void> closed(WidgetTester t) async {
@@ -159,12 +140,17 @@ void main() {
   for (final width in [1440.0, 1280.0]) {
     for (final dark in [false, true]) {
       testWidgets(
-        'R11 proposal paper matches frozen frame at $width dark=$dark',
+        'proposal sticky action bar and paper align at $width dark=$dark',
         (t) async {
           await start(t, dark: dark, width: width, scale: 1);
+          expect(model(t).filter, WorkspaceProposalFilter.pending);
+          final bar = t.getRect(
+            find.byKey(const ValueKey('proposal-action-bar')),
+          );
           final paper = t.getRect(find.byKey(const ValueKey('proposal-paper')));
+          expect(bar.top, closeTo(66, 2));
           expect(paper.left, greaterThan(250));
-          expect(paper.top, closeTo(width == 1440 ? 90 : 85, 2));
+          expect(paper.top, greaterThanOrEqualTo(bar.bottom));
           expect(paper.right, lessThanOrEqualTo(width));
           await capture(
             t,
@@ -176,50 +162,39 @@ void main() {
     }
   }
 
-  for (final batch in [false, true]) {
-    testWidgets(
-      'metadata diff and edits match persisted proposal (batch=$batch)',
-      (t) async {
-        final s = await start(t), m = model(t);
-        await pickProposal(t, 'update');
-        final before = await s.proposals.currentTarget('update');
-        await tap(t, find.byKey(const ValueKey('proposal-edit-server-port')));
-        await t.enterText(
-          find.byKey(const ValueKey('proposal-edit-name')),
-          '核对后的服务器',
-        );
-        await t.enterText(
-          find.byKey(const ValueKey('proposal-edit-description')),
-          '核对后的用途说明',
-        );
-        await tap(t, find.byKey(const ValueKey('proposal-edit-keep')));
-        await closed(t);
-        expect(find.textContaining('本次修改：资料名称、用途说明'), findsOneWidget);
-        expect(find.text('修改前'), findsOneWidget);
-        expect(find.text('修改后'), findsOneWidget);
-        expect(find.text('核对后的服务器'), findsOneWidget);
-        expect(find.text('核对后的用途说明'), findsOneWidget);
-        if (batch) {
-          await tap(
-            t,
-            find.byKey(const ValueKey('proposal-batch-add-confirm')),
-          );
-          await openBatch(t);
-          await tap(t, find.byKey(const ValueKey('proposal-batch-run')));
-          expect(m.batch.entries.single.status, ProposalBatchStatus.completed);
-          await tap(t, find.byKey(const ValueKey('proposal-batch-close')));
-        } else {
-          await tap(t, find.byKey(const ValueKey('proposal-confirm')));
-        }
-        final saved = await s.readDetail(before.record.ref);
-        expect(saved.record.name, '核对后的服务器');
-        expect(saved.record.description, '核对后的用途说明');
-        expect(saved.record.directoryId, before.record.directoryId);
-        expect(saved.relations, before.relations);
-        expect(saved.fieldIds, before.fieldIds);
-      },
-    );
-  }
+  testWidgets(
+    'metadata diff and edits match persisted proposal',
+    (t) async {
+      final s = await start(t);
+      await pickProposal(t, 'update');
+      final before = await s.proposals.currentTarget('update');
+      await tap(t, find.byKey(const ValueKey('proposal-edit-server-port')));
+      await t.enterText(
+        find.byKey(const ValueKey('proposal-edit-name')),
+        '核对后的服务器',
+      );
+      await t.enterText(
+        find.byKey(const ValueKey('proposal-edit-description')),
+        '核对后的用途说明',
+      );
+      await tap(t, find.byKey(const ValueKey('proposal-edit-keep')));
+      await closed(t);
+      expect(find.textContaining('本次修改：资料名称、用途说明'), findsOneWidget);
+      expect(find.text('修改前'), findsOneWidget);
+      expect(find.text('修改后'), findsOneWidget);
+      expect(find.text('核对后的服务器'), findsOneWidget);
+      expect(find.text('核对后的用途说明'), findsOneWidget);
+      expect(find.byKey(const ValueKey('proposal-batch-add-confirm')), findsNothing);
+      expect(find.byKey(const ValueKey('proposal-batch-add-reject')), findsNothing);
+      await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      final saved = await s.readDetail(before.record.ref);
+      expect(saved.record.name, '核对后的服务器');
+      expect(saved.record.description, '核对后的用途说明');
+      expect(saved.record.directoryId, before.record.directoryId);
+      expect(saved.relations, before.relations);
+      expect(saved.fieldIds, before.fieldIds);
+    },
+  );
   testWidgets(
     'switching preview does not reduce the proposal, all records save together and results stay on the proposal',
     (t) async {
@@ -242,6 +217,11 @@ void main() {
       await closed(t);
       expect(m.draft!.items['portal']!.name, 'Owner核对后的入口');
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'import');
+      expect(m.selection, 'update');
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       expect(m.selection, 'import');
       expect(m.filter, WorkspaceProposalFilter.all);
       expect(m.detail!.summary.status, WorkspaceProposalStatus.completed);
@@ -285,11 +265,15 @@ void main() {
       expect(find.text('2233'), findsOneWidget);
       await capture(t, 'proposals-1440-light-modification');
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'update');
       final current = await s.readDetail(before.record.ref);
       expect(current.values['port'], '2233');
       expect(current.fieldIds, before.fieldIds);
       expect(current.relations, before.relations);
       expect(current.values['host'], before.values['host']);
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       expect(m.detail!.summary.status, WorkspaceProposalStatus.completed);
       expect(m.detail!.items, isEmpty);
     },
@@ -315,6 +299,10 @@ void main() {
       await capture(t, 'proposals-1440-light-unknown');
       await tap(t, find.byKey(const ValueKey('proposal-reconcile')));
       expect(m.frozen, false);
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'import');
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       expect(m.detail!.summary.status, WorkspaceProposalStatus.completed);
       expect(m.draft, isNull);
       expect(m.detail!.items, isEmpty);
@@ -352,7 +340,12 @@ void main() {
         )).values['port'],
         '2200',
       );
-      expect(m.detail!.summary.status, WorkspaceProposalStatus.rejected);
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'update');
+      expect(
+        (await s.proposals.read('update')).summary.status,
+        WorkspaceProposalStatus.rejected,
+      );
     },
   );
   testWidgets(
@@ -361,6 +354,8 @@ void main() {
       final s = await start(t), m = model(t);
       await tap(t, find.byKey(const ValueKey('proposal-tab-portal')));
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       final ref = m.detail!.targets.first.record,
           original = await s.readDetail(m.detail!.targets.first.record);
       await s.saveRecord(
@@ -413,6 +408,10 @@ void main() {
       expect(m.writeFailure!.code, 'disk_full');
       expect(m.draft, isNotNull);
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'update');
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       expect(m.detail!.summary.status, WorkspaceProposalStatus.completed);
       await t.enterText(
         find.byKey(const ValueKey('proposal-search')),
@@ -583,6 +582,8 @@ void main() {
       await closed(t);
       await tap(t, find.byKey(const ValueKey('proposal-review-current')));
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       final saved = await s.readDetail(m.detail!.targets.first.record);
       expect(saved.relations['hostedOn'], [
         const WorkspaceRecordRef(WorkspaceRecordKind.information, 'aliyun'),
@@ -637,6 +638,10 @@ void main() {
       expect(m.canConfirm, true);
       await capture(t, 'proposals-1440-light-deletion');
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'delete-service');
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       expect(m.detail!.summary.status, WorkspaceProposalStatus.completed);
       expect(m.detail!.items, isEmpty);
       expect(find.text('已移入回收站'), findsWidgets);
@@ -689,7 +694,12 @@ void main() {
       await tap(t, find.byKey(const ValueKey('proposal-read-close')));
       await closed(t);
       await tap(t, find.byKey(const ValueKey('proposal-reject')));
-      expect(m.detail!.summary.status, WorkspaceProposalStatus.rejected);
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'delete-service');
+      expect(
+        (await s.proposals.read('delete-service')).summary.status,
+        WorkspaceProposalStatus.rejected,
+      );
       expect(
         (await s.readDetail(d.record.ref)).values['purpose'],
         '删除前需要保留的新说明',
@@ -723,6 +733,8 @@ void main() {
       await tap(t, find.byKey(const ValueKey('proposal-edit-keep')));
       await closed(t);
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       final ref = m.detail!.targets.single.record;
       expect(find.byKey(ValueKey('proposal-current-${ref.key}')), findsNothing);
       expect(find.textContaining('运维联系标识'), findsWidgets);
@@ -770,6 +782,8 @@ void main() {
       await t.pumpAndSettle();
       await capture(t, 'proposals-1280-dark200-entry-leaves');
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       final ref = m.detail!.targets.single.record;
       expect(find.byKey(ValueKey('proposal-current-${ref.key}')), findsNothing);
       expect(find.byType(LibraryEntryTimeline), findsWidgets);
@@ -802,6 +816,8 @@ void main() {
         findsNothing,
       );
       await tap(t, find.byKey(const ValueKey('proposal-confirm')));
+      await t.runAsync(m.openLastHandled);
+      await ready(t);
       expect(find.text('字段已回收'), findsWidgets);
       expect(m.detail!.targets.single.exists, true);
       final entries = await s.queryRecycled(),
@@ -825,173 +841,6 @@ void main() {
     },
   );
   testWidgets(
-    'actual mixed batch confirms addition, modification and whole deletion independently',
-    (t) async {
-      final s = await start(t),
-          m = model(t),
-          before = (await s.loadSummary()).records;
-      await tap(t, find.byKey(const ValueKey('preview-guide')));
-      await tap(t, find.byKey(const ValueKey('preview-proposal-deletion')));
-      await closed(t);
-      for (final id in ['import', 'update', 'delete-service']) {
-        await pickProposal(t, id);
-        if (m.needsReview) {
-          await tap(t, find.byKey(const ValueKey('proposal-review-current')));
-        }
-        expect(
-          m.canConfirm,
-          true,
-          reason:
-              '$id / ${m.needsReview} / ${m.detail?.summary.status} / ${m.readFailure?.message}',
-        );
-        await tap(t, find.byKey(const ValueKey('proposal-batch-add-confirm')));
-        expect(m.batch.entry(id), isNotNull, reason: id);
-      }
-      expect(m.batch.entries, hasLength(3));
-      await openBatch(t);
-      await tap(t, find.byKey(const ValueKey('proposal-batch-run')));
-      expect(
-        m.batch.entries.every((e) => e.status == ProposalBatchStatus.completed),
-        true,
-      );
-      expect(m.batch.entries.every((e) => e.command == null), true);
-      expect((await s.loadSummary()).records, before + 1);
-      await capture(t, 'proposals-1440-light-mixed-results');
-      await tap(t, find.byKey(const ValueKey('proposal-batch-close')));
-      await closed(t);
-    },
-  );
-  testWidgets(
-    'actual middle-unknown batch stops the tail, blocks Escape and close, then explicitly continues and returns from results to its query',
-    (t) async {
-      final s = await start(t), m = model(t);
-      await tap(t, find.byKey(const ValueKey('preview-guide')));
-      await tap(
-        t,
-        find.byKey(const ValueKey('preview-proposal-batch-unknown')),
-      );
-      await closed(t);
-      for (final id in ['import', 'fields-server', 'delete-field']) {
-        await pickProposal(t, id);
-        if (m.needsReview) {
-          await tap(t, find.byKey(const ValueKey('proposal-review-current')));
-        }
-        expect(
-          m.canConfirm,
-          true,
-          reason:
-              '$id / ${m.needsReview} / ${m.detail?.summary.status} / ${m.readFailure?.message}',
-        );
-        await tap(t, find.byKey(const ValueKey('proposal-batch-add-confirm')));
-        expect(m.batch.entry(id), isNotNull, reason: id);
-      }
-      await t.enterText(
-        find.byKey(const ValueKey('proposal-search')),
-        'Blinko',
-      );
-      await ready(t);
-      await openBatch(t);
-      await tap(t, find.byKey(const ValueKey('proposal-batch-run')));
-      expect(m.batch.entries.map((e) => e.status).toList(), [
-        ProposalBatchStatus.completed,
-        ProposalBatchStatus.unknown,
-        ProposalBatchStatus.notStarted,
-      ]);
-      expect(m.frozen, true);
-      expect(
-        t
-            .widget<DesktopButton>(
-              find.byKey(const ValueKey('proposal-batch-close')),
-            )
-            .onPressed,
-        isNull,
-      );
-      expect(
-        t
-            .widget<DesktopButton>(
-              find.byKey(const ValueKey('desktop-dialog-close')),
-            )
-            .onPressed,
-        isNull,
-      );
-      await tap(t, find.byKey(const ValueKey('desktop-dialog-close')));
-      await t.sendKeyEvent(LogicalKeyboardKey.escape);
-      await t.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('proposal-batch-dialog')),
-        findsOneWidget,
-      );
-      await t.ensureVisible(
-        find.byKey(const ValueKey('proposal-batch-state-fields-server')),
-      );
-      await capture(t, 'proposals-1440-light-mixed-unknown');
-      await tap(t, find.byKey(const ValueKey('proposal-batch-reconcile')));
-      expect(m.batch.pendingCount, 1);
-      expect((await s.proposals.read('delete-field')).summary.pending, true);
-      await tap(t, find.byKey(const ValueKey('proposal-batch-run')));
-      expect(
-        m.batch.entries.every((e) => e.status == ProposalBatchStatus.completed),
-        true,
-      );
-      await t.scrollUntilVisible(
-        find.byKey(const ValueKey('proposal-batch-open-import')),
-        -200,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('proposal-batch-list')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-        maxScrolls: 20,
-      );
-      await tap(t, find.byKey(const ValueKey('proposal-batch-open-import')));
-      await closed(t);
-      await ready(t);
-      expect(m.selection, 'import');
-      expect(m.keyword, '');
-      expect(m.detail!.items, isEmpty);
-      await openBatch(t);
-      expect(m.keyword, 'Blinko');
-      expect(m.selection, 'delete-field');
-      await tap(t, find.byKey(const ValueKey('proposal-batch-close')));
-      await closed(t);
-    },
-  );
-  testWidgets(
-    'dark200 batch keeps definite failure and rejection separate and explicitly retries only the failed proposal',
-    (t) async {
-      final s = await start(t, dark: true), m = model(t);
-      if (m.needsReview) {
-        await tap(t, find.byKey(const ValueKey('proposal-review-current')));
-      }
-      await tap(t, find.byKey(const ValueKey('proposal-batch-add-confirm')));
-      await t.enterText(find.byKey(const ValueKey('proposal-search')), '服务器');
-      await ready(t);
-      await pickProposal(t, 'update');
-      expect(m.canReject, true);
-      await tap(t, find.byKey(const ValueKey('proposal-batch-add-reject')));
-      await tap(t, find.byKey(const ValueKey('preview-guide')));
-      await tap(t, find.text('下次保存失败'));
-      await closed(t);
-      await openBatch(t);
-      await tap(t, find.byKey(const ValueKey('proposal-batch-run')));
-      expect(m.batch.entry('import')!.status, ProposalBatchStatus.failed);
-      expect(m.batch.entry('update')!.status, ProposalBatchStatus.rejected);
-      expect(m.batch.entry('import')!.command!.reviewed, hasLength(2));
-      await t.ensureVisible(
-        find.byKey(const ValueKey('proposal-batch-retry-import')),
-      );
-      await t.pumpAndSettle();
-      await capture(t, 'proposals-1280-dark200-mixed-failure');
-      await tap(t, find.byKey(const ValueKey('proposal-batch-retry-import')));
-      expect(m.batch.entry('import')!.status, ProposalBatchStatus.completed);
-      expect(m.batch.entry('update')!.status, ProposalBatchStatus.rejected);
-      expect((await s.loadSummary()).records, 33);
-      await tap(t, find.byKey(const ValueKey('proposal-batch-close')));
-      await closed(t);
-    },
-  );
-  testWidgets(
     'automatic organization result is read only and links the same original grant and operation, returning to its query',
     (t) async {
       await start(t);
@@ -999,6 +848,7 @@ void main() {
       await tap(t, find.byKey(const ValueKey('preview-organization-applied')));
       await closed(t);
       await ready(t);
+      await tap(t, find.byKey(const ValueKey('proposal-filter-all')));
       await t.enterText(find.byKey(const ValueKey('proposal-search')), '整理');
       await ready(t);
       await pickProposal(t, 'organized');
@@ -1084,6 +934,10 @@ void main() {
       expect(model(t).uncertain, true);
       await tap(t, find.byKey(const ValueKey('proposal-reconcile')));
       expect(model(t).uncertain, false);
+      expect(model(t).filter, WorkspaceProposalFilter.pending);
+      expect(model(t).lastHandledId, 'legacy-organize');
+      await t.runAsync(() => model(t).openLastHandled());
+      await ready(t);
       expect(model(t).draft, isNull);
       expect(
         model(t).detail!.organization!.outcome,
@@ -1114,6 +968,7 @@ void main() {
       await tap(t, find.byKey(const ValueKey('preview-organization-unknown')));
       await closed(t);
       await ready(t);
+      await tap(t, find.byKey(const ValueKey('proposal-filter-all')));
       await pickProposal(t, 'organized');
       final d = await s.readDetail(
         const WorkspaceRecordRef(WorkspaceRecordKind.information, 'blinko'),
@@ -1153,6 +1008,7 @@ void main() {
       );
       await closed(t);
       await ready(t);
+      await tap(t, find.byKey(const ValueKey('proposal-filter-all')));
       await pickProposal(t, 'organized');
       expect(
         model(t).detail!.organization!.outcome,
@@ -1184,6 +1040,44 @@ void main() {
       );
       expect(find.textContaining('保留原身份与分类记录'), findsOneWidget);
       await capture(t, 'proposals-1440-light-organization-conflict');
+    },
+  );
+
+  testWidgets(
+    'sticky proposal bar stays fixed during detail scroll and draining pending queue shows empty-state actions',
+    (t) async {
+      await start(t, width: 1280, scale: 1);
+      final m = model(t);
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      final barBefore = t.getRect(
+        find.byKey(const ValueKey('proposal-action-bar')),
+      );
+      final scroll = t.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('proposal-detail-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await t.pumpAndSettle();
+      final barAfter = t.getRect(
+        find.byKey(const ValueKey('proposal-action-bar')),
+      );
+      expect(barAfter.top, barBefore.top);
+      expect(find.byKey(const ValueKey('proposal-confirm')).hitTestable(), findsOneWidget);
+
+      // Drain all pending proposals via the sticky bar.
+      while (m.results!.items.isNotEmpty) {
+        await tap(t, find.byKey(const ValueKey('proposal-reject')));
+      }
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(find.text('没有待确认的提案'), findsOneWidget);
+      expect(find.text('查看已处理'), findsNothing);
+      expect(find.text('查看全部'), findsNothing);
+      expect(find.text('查看刚才处理'), findsNothing);
+      expect(t.takeException(), isNull);
     },
   );
 }

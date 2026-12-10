@@ -197,6 +197,30 @@ class _GrantHistoryPageState extends State<GrantHistoryPage> {
               isDense: true,
             ),
           ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final f in const [
+                WorkspaceGrantFilter.all,
+                WorkspaceGrantFilter.active,
+                WorkspaceGrantFilter.ended,
+              ])
+                DesktopButton(
+                  key: ValueKey('grant-quick-filter-${f.name}'),
+                  kind: DesktopButtonKind.quiet,
+                  selected: m.filter == f,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  minimumSize: const Size(0, 32),
+                  onPressed: m.frozen ? null : () => m.setFilter(f),
+                  child: Text(grantFilterLabel(f)),
+                ),
+            ],
+          ),
           if (m.filter != WorkspaceGrantFilter.all ||
               m.kind != null ||
               m.lastDays != null) ...[
@@ -391,13 +415,13 @@ class _GrantHistoryPageState extends State<GrantHistoryPage> {
         selected: m.selection == h.id,
         alignment: Alignment.centerLeft,
         radius: 5,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         onPressed: m.frozen ? null : () => m.select(h.id),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             title,
-            const SizedBox(height: 10),
+            const SizedBox(height: 7),
             Wrap(
               spacing: 12,
               runSpacing: 6,
@@ -463,13 +487,175 @@ class _GrantHistoryPageState extends State<GrantHistoryPage> {
           ],
         ),
       );
+  Widget _actionBar(BuildContext context, WorkspaceGrantDetail d) {
+    final c = UiPalette.of(context), h = d.summary;
+    return Container(
+      key: const ValueKey('grant-action-bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      decoration: BoxDecoration(
+        color: c.paper,
+        border: Border(bottom: BorderSide(color: c.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 14,
+            runSpacing: 10,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 6,
+                children: [
+                  LibraryPill(
+                    h.state.label,
+                    color: _color(context, h.state),
+                    background: h.state == WorkspaceGrantState.active
+                        ? c.successSurface
+                        : c.nav,
+                  ),
+                  if (d.fieldExpiresAt != null)
+                    Text(
+                      '普通范围至 ${libraryLocalDateTime(d.fieldExpiresAt!)}',
+                      style: libraryText(context, 12, color: c.muted),
+                    ),
+                  if (d.credentialSessionBound)
+                    Text(
+                      '凭据：不限时（限本聊天）',
+                      style: libraryText(context, 12, color: c.muted),
+                    ),
+                  if (d.credentialExpiresAt != null)
+                    Text(
+                      '凭据至 ${libraryLocalDateTime(d.credentialExpiresAt!)}',
+                      style: libraryText(context, 12, color: c.muted),
+                    ),
+                ],
+              ),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (h.requestId != null)
+                    DesktopButton(
+                      key: const ValueKey('grant-request'),
+                      kind: DesktopButtonKind.quiet,
+                      onPressed: m.frozen
+                          ? null
+                          : () => widget.onRequest(h.requestId!),
+                      child: const Text('查看原审批请求'),
+                    ),
+                  if (d.canRevoke)
+                    DesktopButton(
+                      key: const ValueKey('grant-revoke'),
+                      kind: DesktopButtonKind.danger,
+                      busy: m.frozen && !m.decision.uncertain,
+                      onPressed: m.canRevoke ? m.revoke : null,
+                      child: const Text('撤销这次授权'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          if (m.lastHandledId != null && m.notice != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 6,
+                children: [
+                  Text(
+                    m.notice!,
+                    style: libraryText(context, 13, color: c.muted),
+                  ),
+                  DesktopButton(
+                    key: const ValueKey('grant-open-last-handled'),
+                    kind: DesktopButtonKind.quiet,
+                    fontSize: 13,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    minimumSize: const Size(0, 28),
+                    onPressed: m.frozen ? null : m.openLastHandled,
+                    child: const Text('查看刚才撤销'),
+                  ),
+                ],
+              ),
+            ),
+          if (m.linkedDecision && m.decision.notice != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                m.decision.notice!,
+                style: libraryText(context, 13, color: c.muted, height: 1.7),
+              ),
+            ),
+          if (m.decisionFailure != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                m.decisionFailure!.message,
+                style: libraryText(context, 13, color: c.danger, height: 1.7),
+              ),
+            ),
+          if (m.decision.uncertain)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: DesktopButton(
+                  key: const ValueKey('grant-reconcile'),
+                  onPressed: m.decision.busy ? null : m.reconcile,
+                  child: const Text('核对本次撤销'),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _detailPane(BuildContext context) {
     final d = m.detail, c = UiPalette.of(context);
     if (d == null) {
       return Center(
-        child: Text(
-          m.reading ? '正在读取记录…' : '选择一条授权记录',
-          style: libraryText(context, 14, color: c.muted),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (m.notice != null && m.lastHandledId != null) ...[
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  children: [
+                    Text(
+                      m.notice!,
+                      style: libraryText(context, 13, color: c.success),
+                    ),
+                    DesktopButton(
+                      key: const ValueKey('grant-open-last-handled'),
+                      kind: DesktopButtonKind.quiet,
+                      fontSize: 13,
+                      onPressed: m.frozen ? null : m.openLastHandled,
+                      child: const Text('查看刚才撤销'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ],
+              Text(
+                m.reading ? '正在读取记录…' : '选择一条授权记录',
+                style: libraryText(context, 14, color: c.muted),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -478,417 +664,425 @@ class _GrantHistoryPageState extends State<GrantHistoryPage> {
     final structured =
         linked != null &&
         (linked.programPlan != null || linked.sshTarget != null);
-    return SingleChildScrollView(
-      key: const ValueKey('grant-history-detail-scroll'),
-      controller: _detail,
-      padding: const EdgeInsets.fromLTRB(25, 30, 25, 28),
-      child: DesktopEntrance(
-        key: ValueKey(h.id),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            RequestHeading(
-              title: h.title,
-              summary: h.purpose,
-              agent: h.agentClaim,
-              chat: h.chatClaim,
-              time: libraryLocalDateTime(h.recordedAt),
-              status: LibraryPill(
-                h.state.label,
-                color: _color(context, h.state),
-                background: h.state == WorkspaceGrantState.active
-                    ? c.successSurface
-                    : c.nav,
-              ),
-            ),
-            if (structured)
-              _section(
-                context,
-                linked.programPlan != null ? '申请中的程序与凭据' : '申请中的 SSH 连接与凭据',
-                [
-                  if (linked.programPlan case final plan?)
-                    ProgramPlan(
-                      factsOnly: true,
-                      plan: plan,
-                      names: {
-                        for (final scope in linked.scopes)
-                          scope.record.id: scope.recordName,
-                      },
-                    )
-                  else
-                    SshRequestFacts(detail: linked),
-                ],
-              ),
-            if (d.fieldExpiresAt != null)
-              Text(
-                '普通范围至 ${libraryLocalDateTime(d.fieldExpiresAt!)}',
-                style: libraryText(context, 13, color: c.muted, height: 1.8),
-              ),
-            if (d.credentialSessionBound)
-              Text(
-                '凭据：不限时（限本聊天）',
-                style: libraryText(context, 13, color: c.muted, height: 1.8),
-              ),
-            if (d.credentialExpiresAt != null)
-              Text(
-                '凭据至 ${libraryLocalDateTime(d.credentialExpiresAt!)}',
-                style: libraryText(context, 13, color: c.muted, height: 1.8),
-              ),
-            _section(context, '批准范围', [
-              if (structured) ...[
-                CredentialGrantBoundary(detail: linked),
-                const SizedBox(height: 14),
-              ],
-              if (d.scopes.isEmpty)
-                Text(
-                  '本次没有批准任何资料。',
-                  style: libraryText(context, 14, color: c.muted),
-                ),
-              for (final scope in d.scopes)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (d.scopes
-                              .firstWhere((s) => s.record == scope.record)
-                              .id ==
-                          scope.id)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Text(
-                            d.targets
-                                    .where((t) => t.record == scope.record)
-                                    .firstOrNull
-                                    ?.name ??
-                                '关联资料',
-                            style: libraryText(
-                              context,
-                              14,
-                              weight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      Text(
-                        structured && linked.programPlan != null
-                            ? programScopeDescription(
-                                linked.programPlan!,
-                                scope.id,
-                                scope.record.id,
-                                scope.materialVersion ?? 0,
-                              )
-                            : '• ${scope.label}${scope.fileVersion == null ? '' : ' · 附件v${scope.fileVersion}'}',
-                        style: libraryText(context, 14, height: 1.8),
-                      ),
-                      Text(
-                        scope.active ? '仍有效' : '已结束或失效',
-                        style: libraryText(
-                          context,
-                          12,
-                          color: scope.active ? c.success : c.muted,
-                        ),
-                      ),
-                      if (scope.kind == WorkspaceApprovalScopeKind.file)
-                        DesktopButton(
-                          key: ValueKey('grant-file-${scope.id}'),
-                          kind: DesktopButtonKind.quiet,
-                          onPressed:
-                              m.frozen ||
-                                  m.loading ||
-                                  m.reading ||
-                                  scope.fileVersion == null
-                              ? null
-                              : () => _content(
-                                  d.targets.firstWhere(
-                                    (t) => t.record == scope.record,
-                                  ),
-                                  scopeId: scope.id,
-                                  fileVersion: scope.fileVersion,
-                                ),
-                          child: Text(
-                            scope.fileVersion == null
-                                ? '批准附件版本不可用'
-                                : '查看批准的附件v${scope.fileVersion}',
-                          ),
-                        ),
-                    ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _actionBar(context, d),
+        if (m.reading) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: SingleChildScrollView(
+            key: const ValueKey('grant-history-detail-scroll'),
+            controller: _detail,
+            padding: const EdgeInsets.fromLTRB(25, 24, 25, 28),
+            child: DesktopEntrance(
+              key: ValueKey(h.id),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  RequestHeading(
+                    title: h.title,
+                    summary: h.purpose,
+                    agent: h.agentClaim,
+                    chat: h.chatClaim,
+                    time: libraryLocalDateTime(h.recordedAt),
+                    status: LibraryPill(
+                      h.state.label,
+                      color: _color(context, h.state),
+                      background: h.state == WorkspaceGrantState.active
+                          ? c.successSurface
+                          : c.nav,
+                    ),
                   ),
-                ),
-              if (d.scopeNotice != null ||
-                  d.scopes.any(
-                    (s) => s.kind == WorkspaceApprovalScopeKind.field,
-                  ))
-                Text(
-                  d.scopeNotice ?? '可读取以上字段的最新内容；以后新增的字段需要另行申请。',
-                  style: libraryText(context, 12, color: c.muted, height: 1.8),
-                ),
-            ]),
-            if (structured && linked.programPlan != null)
-              ProgramExactPlan(
-                plan: linked.programPlan!,
-                names: {
-                  for (final scope in linked.scopes)
-                    scope.record.id: scope.recordName,
-                },
-              ),
-            if (m.linkedDecision &&
-                (m.decision.detail!.credentialBatch ||
-                    m.decision.detail!.credentialExpiresAt != null ||
-                    m.decision.detail!.credentialSessionBound))
-              ApprovalExecutions(controller: m.decision),
-            if (d.events.isNotEmpty)
-              _section(context, '访问与使用事件', [
-                for (final (index, e) in d.events.indexed)
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      if (index < d.events.length - 1)
-                        Positioned(
-                          left: 5.5,
-                          top: 6,
-                          bottom: -6,
-                          child: Container(width: 1, color: c.line),
-                        ),
-                      Positioned(
-                        left: 2.5,
-                        top: 6,
-                        child: Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: c.accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
+                  if (structured)
+                    _section(
+                      context,
+                      linked.programPlan != null
+                          ? '申请中的程序与凭据'
+                          : '申请中的 SSH 连接与凭据',
+                      [
+                        if (linked.programPlan case final plan?)
+                          ProgramPlan(
+                            factsOnly: true,
+                            plan: plan,
+                            names: {
+                              for (final scope in linked.scopes)
+                                scope.record.id: scope.recordName,
+                            },
+                          )
+                        else
+                          SshRequestFacts(detail: linked),
+                      ],
+                    ),
+                  _section(context, '批准范围', [
+                    if (structured) ...[
+                      CredentialGrantBoundary(detail: linked),
+                      const SizedBox(height: 14),
+                    ],
+                    if (d.scopes.isEmpty)
+                      Text(
+                        '本次没有批准任何资料。',
+                        style: libraryText(context, 14, color: c.muted),
                       ),
-                      Container(
-                        padding: const EdgeInsets.only(left: 24, bottom: 26),
-
+                    for (final scope in d.scopes)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (d.scopes
+                                    .firstWhere(
+                                      (s) => s.record == scope.record,
+                                    )
+                                    .id ==
+                                scope.id)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Text(
+                                  d.targets
+                                          .where(
+                                            (t) => t.record == scope.record,
+                                          )
+                                          .firstOrNull
+                                          ?.name ??
+                                      '关联资料',
+                                  style: libraryText(
+                                    context,
+                                    14,
+                                    weight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
                             Text(
-                              libraryLocalDateTime(e.at),
-                              style: libraryText(context, 12, color: c.muted),
+                              structured && linked.programPlan != null
+                                  ? programScopeDescription(
+                                      linked.programPlan!,
+                                      scope.id,
+                                      scope.record.id,
+                                      scope.materialVersion ?? 0,
+                                    )
+                                  : '• ${scope.label}${scope.fileVersion == null ? '' : ' · 附件v${scope.fileVersion}'}',
+                              style: libraryText(context, 14, height: 1.8),
                             ),
                             Text(
-                              e.description,
-                              style: libraryText(context, 14, height: 1.9),
+                              scope.active ? '仍有效' : '已结束或失效',
+                              style: libraryText(
+                                context,
+                                12,
+                                color: scope.active ? c.success : c.muted,
+                              ),
                             ),
-                            Text(
-                              e.result,
-                              style: libraryText(context, 13, color: c.muted),
-                            ),
-                            if (e.fileScopeId != null && e.fileRecord != null)
+                            if (scope.kind == WorkspaceApprovalScopeKind.file)
                               DesktopButton(
-                                key: ValueKey('grant-delivery-${e.id}'),
+                                key: ValueKey('grant-file-${scope.id}'),
                                 kind: DesktopButtonKind.quiet,
-                                onPressed: m.frozen || m.loading || m.reading
+                                onPressed:
+                                    m.frozen ||
+                                        m.loading ||
+                                        m.reading ||
+                                        scope.fileVersion == null
                                     ? null
                                     : () => _content(
                                         d.targets.firstWhere(
-                                          (v) => v.record == e.fileRecord,
+                                          (t) => t.record == scope.record,
                                         ),
-                                        scopeId: e.fileScopeId,
-                                        fileVersion: e.fileVersion,
-                                        contentLabel:
-                                            '实际交付的附件v${e.fileVersion}',
+                                        scopeId: scope.id,
+                                        fileVersion: scope.fileVersion,
                                       ),
-                                child: Text('查看交付的附件v${e.fileVersion}'),
-                              ),
-                            if (e.proposalId != null)
-                              DesktopButton(
-                                key: ValueKey(
-                                  'grant-organization-${e.proposalId}',
+                                child: Text(
+                                  scope.fileVersion == null
+                                      ? '批准附件版本不可用'
+                                      : '查看批准的附件v${scope.fileVersion}',
                                 ),
-                                kind: DesktopButtonKind.quiet,
-                                onPressed: m.frozen || widget.onProposal == null
-                                    ? null
-                                    : () => widget.onProposal!(e.proposalId!),
-                                child: const Text('查看这次整理结果'),
                               ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-              ])
-            else if (h.operationCount == 0)
-              _section(context, '访问与使用事件', [
-                Text(
-                  'AI 尚未使用这次授权。',
-                  style: libraryText(context, 13, color: c.muted, height: 1.9),
-                ),
-              ]),
-            _section(context, '关联资料', [
-              for (final t in d.targets)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Tooltip(
-                        message: t.exists ? '在信息库中打开' : '资料已删除或不可用',
-                        child: DesktopButton(
-                          key: ValueKey('grant-current-${t.record.key}'),
-                          kind: DesktopButtonKind.link,
-                          alignment: Alignment.centerLeft,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
-                          onPressed: m.frozen || !t.exists
-                              ? null
-                              : () => widget.onRecord(t.record),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 34,
-                                height: 34,
+                    if (d.scopeNotice != null ||
+                        d.scopes.any(
+                          (s) => s.kind == WorkspaceApprovalScopeKind.field,
+                        ))
+                      Text(
+                        d.scopeNotice ?? '可读取以上字段的最新内容；以后新增的字段需要另行申请。',
+                        style: libraryText(
+                          context,
+                          12,
+                          color: c.muted,
+                          height: 1.8,
+                        ),
+                      ),
+                  ]),
+                  if (structured && linked.programPlan != null)
+                    ProgramExactPlan(
+                      plan: linked.programPlan!,
+                      names: {
+                        for (final scope in linked.scopes)
+                          scope.record.id: scope.recordName,
+                      },
+                    ),
+                  if (m.linkedDecision &&
+                      (m.decision.detail!.credentialBatch ||
+                          m.decision.detail!.credentialExpiresAt != null ||
+                          m.decision.detail!.credentialSessionBound))
+                    ApprovalExecutions(controller: m.decision),
+                  if (d.events.isNotEmpty)
+                    _section(context, '访问与使用事件', [
+                      for (final (index, e) in d.events.indexed)
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            if (index < d.events.length - 1)
+                              Positioned(
+                                left: 5.5,
+                                top: 6,
+                                bottom: -6,
+                                child: Container(width: 1, color: c.line),
+                              ),
+                            Positioned(
+                              left: 2.5,
+                              top: 6,
+                              child: Container(
+                                width: 7,
+                                height: 7,
                                 decoration: BoxDecoration(
-                                  color: c.selected,
-                                  borderRadius: BorderRadius.circular(7),
-                                ),
-                                child: Icon(
-                                  t.record.kind ==
-                                          WorkspaceRecordKind.credential
-                                      ? Icons.key_outlined
-                                      : Icons.description_outlined,
-                                  size: 18,
-                                  color: t.exists ? c.accent : c.muted,
+                                  color: c.accent,
+                                  shape: BoxShape.circle,
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                            ),
+                            Container(
+                              padding: const EdgeInsets.only(
+                                left: 24,
+                                bottom: 26,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Text(
+                                    libraryLocalDateTime(e.at),
+                                    style: libraryText(
+                                      context,
+                                      12,
+                                      color: c.muted,
+                                    ),
+                                  ),
+                                  Text(
+                                    e.description,
+                                    style: libraryText(
+                                      context,
+                                      14,
+                                      height: 1.9,
+                                    ),
+                                  ),
+                                  Text(
+                                    e.result,
+                                    style: libraryText(
+                                      context,
+                                      13,
+                                      color: c.muted,
+                                    ),
+                                  ),
+                                  if (e.fileScopeId != null &&
+                                      e.fileRecord != null)
+                                    DesktopButton(
+                                      key: ValueKey('grant-delivery-${e.id}'),
+                                      kind: DesktopButtonKind.quiet,
+                                      onPressed:
+                                          m.frozen || m.loading || m.reading
+                                          ? null
+                                          : () => _content(
+                                              d.targets.firstWhere(
+                                                (v) => v.record == e.fileRecord,
+                                              ),
+                                              scopeId: e.fileScopeId,
+                                              fileVersion: e.fileVersion,
+                                              contentLabel:
+                                                  '实际交付的附件v${e.fileVersion}',
+                                            ),
+                                      child: Text('查看交付的附件v${e.fileVersion}'),
+                                    ),
+                                  if (e.proposalId != null)
+                                    DesktopButton(
+                                      key: ValueKey(
+                                        'grant-organization-${e.proposalId}',
+                                      ),
+                                      kind: DesktopButtonKind.quiet,
+                                      onPressed:
+                                          m.frozen || widget.onProposal == null
+                                          ? null
+                                          : () => widget.onProposal!(
+                                              e.proposalId!,
+                                            ),
+                                      child: const Text('查看这次整理结果'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                    ])
+                  else if (h.operationCount == 0)
+                    _section(context, '访问与使用事件', [
+                      Text(
+                        'AI 尚未使用这次授权。',
+                        style: libraryText(
+                          context,
+                          13,
+                          color: c.muted,
+                          height: 1.9,
+                        ),
+                      ),
+                    ]),
+                  _section(context, '关联资料', [
+                    for (final t in d.targets)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Tooltip(
+                              message: t.exists ? '在信息库中打开' : '资料已删除或不可用',
+                              child: DesktopButton(
+                                key: ValueKey('grant-current-${t.record.key}'),
+                                kind: DesktopButtonKind.link,
+                                alignment: Alignment.centerLeft,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                                onPressed: m.frozen || !t.exists
+                                    ? null
+                                    : () => widget.onRecord(t.record),
+                                child: Row(
                                   children: [
-                                    Text(
-                                      t.name,
-                                      style: libraryText(
-                                        context,
-                                        14,
-                                        weight: FontWeight.w600,
-                                        color: t.exists ? c.ink : c.muted,
+                                    Container(
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        color: c.selected,
+                                        borderRadius: BorderRadius.circular(7),
+                                      ),
+                                      child: Icon(
+                                        t.record.kind ==
+                                                WorkspaceRecordKind.credential
+                                            ? Icons.key_outlined
+                                            : Icons.description_outlined,
+                                        size: 18,
+                                        color: t.exists ? c.accent : c.muted,
                                       ),
                                     ),
-                                    if (!t.exists)
-                                      Text(
-                                        '资料已删除或不可用',
-                                        style: libraryText(
-                                          context,
-                                          12,
-                                          color: c.muted,
-                                        ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            t.name,
+                                            style: libraryText(
+                                              context,
+                                              14,
+                                              weight: FontWeight.w600,
+                                              color: t.exists ? c.ink : c.muted,
+                                            ),
+                                          ),
+                                          if (!t.exists)
+                                            Text(
+                                              '资料已删除或不可用',
+                                              style: libraryText(
+                                                context,
+                                                12,
+                                                color: c.muted,
+                                              ),
+                                            ),
+                                        ],
                                       ),
+                                    ),
+                                    const SizedBox(width: 16),
+                                    Icon(
+                                      Icons.open_in_new,
+                                      size: 16,
+                                      color: c.muted,
+                                    ),
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 16),
-                              Icon(Icons.open_in_new, size: 16, color: c.muted),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          if (t.record.kind == WorkspaceRecordKind.information)
-                            DesktopButton(
-                              key: ValueKey('grant-snapshot-${t.record.key}'),
-                              kind: DesktopButtonKind.quiet,
-                              leading: Icon(
-                                _expandedSnapshots.contains(
-                                      '${h.id}/${t.record.key}',
-                                    )
-                                    ? Icons.expand_less
-                                    : Icons.expand_more,
-                                size: 18,
-                              ),
-                              onPressed: m.frozen || !t.snapshotAvailable
-                                  ? null
-                                  : () => setState(() {
-                                      final key = '${h.id}/${t.record.key}';
-                                      if (!_expandedSnapshots.add(key)) {
-                                        _expandedSnapshots.remove(key);
-                                      }
-                                    }),
-                              child: Text(
-                                _expandedSnapshots.contains(
-                                      '${h.id}/${t.record.key}',
-                                    )
-                                    ? '收起审批时的内容'
-                                    : '展开审批时的内容',
-                              ),
                             ),
-                        ],
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                if (t.record.kind ==
+                                    WorkspaceRecordKind.information)
+                                  DesktopButton(
+                                    key: ValueKey(
+                                      'grant-snapshot-${t.record.key}',
+                                    ),
+                                    kind: DesktopButtonKind.quiet,
+                                    leading: Icon(
+                                      _expandedSnapshots.contains(
+                                            '${h.id}/${t.record.key}',
+                                          )
+                                          ? Icons.expand_less
+                                          : Icons.expand_more,
+                                      size: 18,
+                                    ),
+                                    onPressed: m.frozen || !t.snapshotAvailable
+                                        ? null
+                                        : () => setState(() {
+                                            final key =
+                                                '${h.id}/${t.record.key}';
+                                            if (!_expandedSnapshots.add(key)) {
+                                              _expandedSnapshots.remove(key);
+                                            }
+                                          }),
+                                    child: Text(
+                                      _expandedSnapshots.contains(
+                                            '${h.id}/${t.record.key}',
+                                          )
+                                          ? '收起审批时的内容'
+                                          : '展开审批时的内容',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (_expandedSnapshots.contains(
+                              '${h.id}/${t.record.key}',
+                            ))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 16),
+                                child: GrantHistoryContentDialog(
+                                  key: ValueKey(
+                                    'inline-${h.id}/${t.record.key}',
+                                  ),
+                                  source: m.source,
+                                  changes: m.changes,
+                                  historyId: h.id,
+                                  record: t.record,
+                                  label: '审批时的内容',
+                                  inline: true,
+                                ),
+                              ),
+                            if (t.record.kind ==
+                                    WorkspaceRecordKind.information &&
+                                !t.snapshotAvailable)
+                              Text(
+                                '当时的资料快照已不可用。',
+                                style: libraryText(
+                                  context,
+                                  12,
+                                  color: c.muted,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                      if (_expandedSnapshots.contains(
-                        '${h.id}/${t.record.key}',
-                      ))
-                        Padding(
-                          padding: const EdgeInsets.only(top: 16),
-                          child: GrantHistoryContentDialog(
-                            key: ValueKey('inline-${h.id}/${t.record.key}'),
-                            source: m.source,
-                            changes: m.changes,
-                            historyId: h.id,
-                            record: t.record,
-                            label: '审批时的内容',
-                            inline: true,
-                          ),
-                        ),
-                      if (t.record.kind == WorkspaceRecordKind.information &&
-                          !t.snapshotAvailable)
-                        Text(
-                          '当时的资料快照已不可用。',
-                          style: libraryText(context, 12, color: c.muted),
-                        ),
-                    ],
-                  ),
-                ),
-            ]),
-            if (h.requestId != null)
-              DesktopButton(
-                key: const ValueKey('grant-request'),
-                kind: DesktopButtonKind.quiet,
-                onPressed: m.frozen
-                    ? null
-                    : () => widget.onRequest(h.requestId!),
-                child: const Text('查看原审批请求'),
+                  ]),
+                ],
               ),
-            if (d.canRevoke)
-              DesktopButton(
-                key: const ValueKey('grant-revoke'),
-                onPressed: m.canRevoke ? m.revoke : null,
-                child: const Text('撤销这次授权'),
-              ),
-            if (m.linkedDecision && m.decision.notice != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  m.decision.notice!,
-                  style: libraryText(context, 13, color: c.muted, height: 1.8),
-                ),
-              ),
-            if (m.decisionFailure != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  m.decisionFailure!.message,
-                  style: libraryText(context, 13, color: c.danger, height: 1.8),
-                ),
-              ),
-            if (m.decision.uncertain)
-              DesktopButton(
-                key: const ValueKey('grant-reconcile'),
-                onPressed: m.decision.busy ? null : m.reconcile,
-                child: const Text('核对本次撤销'),
-              ),
-          ],
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 

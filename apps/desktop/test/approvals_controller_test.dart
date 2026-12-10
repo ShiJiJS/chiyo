@@ -86,11 +86,17 @@ void main() {
       port.queryOverride = null;
       await m.decide(WorkspaceApprovalAction.deny);
       expect(port.writes, 1);
-      final committed = m.detail;
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'server');
+      expect(m.selection, isNot('server'));
+      final advanced = m.detail;
       pending.complete(await port.inner.query(const WorkspaceApprovalQuery()));
       await refreshing;
-      expect(m.detail, same(committed));
-      expect(m.detail!.request.state, WorkspaceApprovalState.denied);
+      expect(m.detail, same(advanced));
+      expect(
+        (await s.approvals.read('server')).request.state,
+        WorkspaceApprovalState.denied,
+      );
     },
   );
 
@@ -183,7 +189,9 @@ void main() {
       port.wrongDigest = false;
       await m.reconcile();
       expect(m.frozen, false);
-      expect(m.detail!.approved, selected);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'server');
+      expect((await s.approvals.read('server')).approved, selected);
       expect(port.writes, 1);
     },
   );
@@ -253,6 +261,7 @@ void main() {
     () async {
       await m.load();
       await m.decide(WorkspaceApprovalAction.approve);
+      await m.openLastHandled();
       s.demonstrateApprovalExecutions('server');
       await m.load();
       final old = m.detail!.executions.last,
@@ -296,6 +305,7 @@ void main() {
     () async {
       await m.load();
       await m.decide(WorkspaceApprovalAction.approve);
+      await m.openLastHandled();
       s.demonstrateApprovalExecutions('server');
       await m.load();
       final old = m.detail!.executions.last,
@@ -355,6 +365,105 @@ void main() {
       await m.load();
       expect(m.writeFailure, isNull);
       expect(m.notice, isNull);
+    },
+  );
+
+  test(
+    'pending decisions stay in pending filter, auto-advance smoothly, and select preserves prior detail while reading',
+    () async {
+      await m.load();
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      final initialIds = m.results!.items.map((x) => x.id).toList();
+      expect(initialIds.length, greaterThanOrEqualTo(3));
+      expect(m.selection, initialIds[0]);
+
+      // Approving item 0 stays in pending and auto-advances to item 1.
+      await m.decide(WorkspaceApprovalAction.approve);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, initialIds[0]);
+      expect(m.selection, initialIds[1]);
+      expect(m.detail!.request.id, initialIds[1]);
+      expect(m.notice, contains('已批准'));
+
+      // Switching selection preserves previous detail until new read resolves.
+      final hold = Completer<WorkspaceApprovalDetail>();
+      port.readOverride = (id) =>
+          id == initialIds[2] ? hold.future : port.inner.read(id);
+      final switching = m.select(initialIds[2]);
+      expect(m.reading, isTrue);
+      expect(m.selection, initialIds[2]);
+      expect(m.detail?.request.id, initialIds[1]);
+      expect(m.canDecide, isFalse);
+      hold.complete(await port.inner.read(initialIds[2]));
+      await switching;
+      expect(m.reading, isFalse);
+      expect(m.detail?.request.id, initialIds[2]);
+      expect(m.canDecide, isTrue);
+    },
+  );
+
+  test(
+    'select read failure disables stale decision; resetView clears explicitTarget; tail advance, empty drain and post-commit read failure recover cleanly',
+    () async {
+      await m.load();
+      final ids = m.results!.items.map((x) => x.id).toList();
+      expect(ids.length, greaterThanOrEqualTo(3));
+
+      // 1. Failed select preserves old detail while blocking stale decision.
+      port.readOverride = (id) => id == ids[1]
+          ? Future.error(const WorkspaceFailure('offline', '读取下一条失败'))
+          : port.inner.read(id);
+      await m.select(ids[1]);
+      expect(m.reading, isFalse);
+      expect(m.readFailure?.code, 'offline');
+      expect(m.detail?.request.id, ids[0]);
+      expect(m.canDecide, isFalse);
+      port.readOverride = null;
+
+      // 2. open(id) followed by resetView() clears _explicitTarget so pending auto-advance works.
+      await m.open(ids[0]);
+      expect(m.filter, WorkspaceApprovalFilter.all);
+      m.resetView();
+      await m.load();
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, isNull);
+
+      // 3. Approving the last item in pending list moves selection to the new last item (idx - 1).
+      final lastId = m.results!.items.last.id;
+      final prevLastId = m.results!.items[m.results!.items.length - 2].id;
+      await m.select(lastId);
+      await m.decide(WorkspaceApprovalAction.deny);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, lastId);
+      expect(m.selection, prevLastId);
+      expect(m.detail?.request.id, prevLastId);
+
+      // 4. Post-commit next-item query failure keeps busy=false, preserves notice/lastHandledId, and does not replay write.
+      final writesBefore = port.writes;
+      port.queryOverride = (_, _) =>
+          Future.error(const WorkspaceFailure('offline', '刷新队列失败'));
+      await m.decide(WorkspaceApprovalAction.deny);
+      expect(port.writes, writesBefore + 1);
+      expect(m.busy, isFalse);
+      expect(m.readFailure?.code, 'offline');
+      expect(m.lastHandledId, prevLastId);
+      expect(m.notice, contains('已拒绝'));
+      port.queryOverride = null;
+      await m.load();
+      expect(m.readFailure, isNull);
+
+      // 5. Draining all remaining pending items leaves an empty pending queue without switching filter.
+      while (m.results!.items.isNotEmpty) {
+        final currentId = m.selection!;
+        await m.decide(WorkspaceApprovalAction.deny);
+        expect(m.filter, WorkspaceApprovalFilter.pending);
+        expect(m.lastHandledId, currentId);
+      }
+      expect(m.results!.items, isEmpty);
+      expect(m.selection, isNull);
+      expect(m.detail, isNull);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, isNotNull);
     },
   );
 }

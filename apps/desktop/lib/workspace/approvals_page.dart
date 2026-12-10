@@ -505,7 +505,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
     );
   }
 
-  Widget _decision(BuildContext context, bool compact) {
+  Widget _actionBar(BuildContext context, double width) {
     final c = UiPalette.of(context),
         detail = model.detail!,
         draft = model.draft!,
@@ -521,8 +521,8 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
           (x) => x.kind != WorkspaceApprovalScopeKind.credential,
         ),
         enabled = model.canDecide && pending;
-    Widget duration(bool credential) => Padding(
-      padding: const EdgeInsets.only(top: 18),
+    Widget duration(bool credential) => SizedBox(
+      width: credential && detail.supportsSessionValidity ? 186 : 148,
       child: DesktopSelect<String>(
         key: ValueKey(
           credential ? 'approval-credential-ttl' : 'approval-field-ttl',
@@ -530,6 +530,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
         value: credential
             ? draft.credentialMinutes?.toString() ?? 'session'
             : draft.fieldMinutes.toString(),
+        isExpanded: true,
         decoration: InputDecoration(
           labelText: credential
               ? '凭据期限'
@@ -559,178 +560,203 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
     return Container(
       key: const ValueKey('approval-decision'),
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 18 : 23,
-        vertical: compact ? 25 : 30,
+        horizontal: width < 820 ? 16 : 24,
+        vertical: 12,
       ),
       decoration: BoxDecoration(
-        color: c.selected,
-        border: compact
-            ? Border(top: BorderSide(color: c.line))
-            : Border(left: BorderSide(color: c.line)),
+        color: c.paper,
+        border: Border(bottom: BorderSide(color: c.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            pending ? '本次授权' : '本次决定',
-            style: libraryText(context, 15, weight: FontWeight.w600),
-          ),
-          const SizedBox(height: 22),
-          if (pending) ...[
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              children: [
-                Text(
-                  '${draft.selected.length}',
-                  style: libraryText(
-                    context,
-                    46,
-                    color: c.accent,
-                    weight: FontWeight.w500,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            runSpacing: 12,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  LibraryPill(
+                    r.state.label,
+                    color: pending
+                        ? c.accent
+                        : r.state == WorkspaceApprovalState.approved
+                        ? c.success
+                        : c.muted,
+                    background: pending
+                        ? c.selected
+                        : r.state == WorkspaceApprovalState.approved
+                        ? c.successSurface
+                        : c.rail,
                   ),
-                ),
-                Text(
-                  '/ ${detail.scopes.length} 项',
-                  style: libraryText(context, 14, color: c.muted),
-                ),
-              ],
-            ),
-            if (detail.credentialBatch && detail.scopes.length > 1) ...[
-              const SizedBox(height: 8),
-              Text(
-                '可在申请范围取消勾选，只批准部分凭据。',
-                style: libraryText(context, 13, color: c.muted, height: 1.8),
+                  if (pending) ...[
+                    Text(
+                      '已选 ${draft.selected.length} / ${detail.scopes.length} 项',
+                      style: libraryText(
+                        context,
+                        14,
+                        color: c.ink,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                    if (usesFields) duration(false),
+                    if (usesCredential && r.kind != WorkspaceApprovalKind.focus)
+                      duration(true),
+                  ] else ...[
+                    Text(
+                      '批准 ${detail.approved.length} 项',
+                      style: libraryText(context, 14, weight: FontWeight.w600),
+                    ),
+                    if (detail.fieldExpiresAt != null)
+                      Text(
+                        '普通范围至 ${libraryLocalDateTime(detail.fieldExpiresAt!)}',
+                        style: libraryText(context, 12, color: c.muted),
+                      ),
+                    if (detail.credentialSessionBound)
+                      Text(
+                        '凭据：不限时（限本聊天）',
+                        style: libraryText(context, 12, color: c.muted),
+                      ),
+                    if (detail.credentialExpiresAt != null)
+                      Text(
+                        '凭据至 ${libraryLocalDateTime(detail.credentialExpiresAt!)}',
+                        style: libraryText(context, 12, color: c.muted),
+                      ),
+                  ],
+                ],
               ),
-              DesktopButton(
-                key: const ValueKey('approval-choose-credentials'),
-                kind: DesktopButtonKind.quiet,
-                alignment: Alignment.centerLeft,
-                onPressed: model.frozen
-                    ? null
-                    : () {
-                        final scope = _scopeOptions.currentContext;
-                        if (scope != null) {
-                          Scrollable.ensureVisible(
-                            scope,
-                            alignment: .08,
-                            duration: DesktopMotion.feedbackOf(context),
-                          );
-                        }
-                      },
-                child: const Text('选择要批准的凭据'),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (pending) ...[
+                    if (detail.credentialBatch && detail.scopes.length > 1)
+                      DesktopButton(
+                        key: const ValueKey('approval-choose-credentials'),
+                        kind: DesktopButtonKind.quiet,
+                        onPressed: model.frozen
+                            ? null
+                            : () {
+                                final scope = _scopeOptions.currentContext;
+                                if (scope != null) {
+                                  Scrollable.ensureVisible(
+                                    scope,
+                                    alignment: .08,
+                                    duration: DesktopMotion.feedbackOf(context),
+                                  );
+                                }
+                              },
+                        child: const Text('选择要批准的凭据'),
+                      ),
+                    DesktopButton(
+                      key: const ValueKey('approval-deny'),
+                      onPressed: enabled
+                          ? () => model.decide(WorkspaceApprovalAction.deny)
+                          : null,
+                      child: const Text('拒绝申请'),
+                    ),
+                    DesktopButton(
+                      key: const ValueKey('approval-approve'),
+                      kind: DesktopButtonKind.primary,
+                      busy: model.busy,
+                      onPressed:
+                          enabled &&
+                              detail.canApprove &&
+                              draft.selected.isNotEmpty
+                          ? () => model.decide(WorkspaceApprovalAction.approve)
+                          : null,
+                      child: Text(
+                        detail.sshSession
+                            ? '允许所选凭据用于 SSH'
+                            : detail.programPlan != null ||
+                                  detail.credential != null &&
+                                      detail.credential!.delivery !=
+                                          WorkspaceCredentialDelivery.reveal
+                            ? '允许使用所选凭据'
+                            : '批准所选范围',
+                      ),
+                    ),
+                  ] else ...[
+                    if (widget.onHistory != null)
+                      DesktopButton(
+                        onPressed: model.frozen
+                            ? null
+                            : () => widget.onHistory!(r.id),
+                        child: const Text('查看授权历史'),
+                      ),
+                    if (r.state == WorkspaceApprovalState.approved)
+                      DesktopButton(
+                        key: const ValueKey('approval-revoke'),
+                        kind: DesktopButtonKind.danger,
+                        busy: model.busy,
+                        onPressed: model.canDecide
+                            ? () =>
+                                  model.decide(WorkspaceApprovalAction.revoke)
+                            : null,
+                        child: const Text('撤销本次全部范围'),
+                      ),
+                  ],
+                ],
               ),
             ],
-            if (usesFields) duration(false),
-            if (usesCredential && r.kind != WorkspaceApprovalKind.focus)
-              duration(true),
-            const SizedBox(height: 18),
-            Text(
-              r.kind == WorkspaceApprovalKind.organization
-                  ? '限定资料的目录与标签整理。'
-                  : '仅当前会话有效；批准范围内可复用，不随以后新增内容扩大。',
-              style: libraryText(context, 13, color: c.muted, height: 1.9),
-            ),
+          ),
+          if ((pending &&
+                  detail.credentialBatch &&
+                  detail.scopes.length > 1) ||
+              detail.approveUnavailableReason != null ||
+              detail.decisionUnavailableReason != null ||
+              model.notice != null ||
+              model.writeFailure != null ||
+              model.uncertain ||
+              model.needsReview ||
+              model.writeFailure?.code == 'conflict') ...[
+            const SizedBox(height: 10),
+            if (pending && detail.credentialBatch && detail.scopes.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '可在申请范围取消勾选，只批准部分凭据。',
+                  style: libraryText(context, 12, color: c.muted),
+                ),
+              ),
             if (detail.approveUnavailableReason != null)
               _message(context, detail.approveUnavailableReason!),
             if (detail.decisionUnavailableReason != null)
               _message(context, detail.decisionUnavailableReason!),
-            const SizedBox(height: 20),
-            DesktopButton(
-              key: const ValueKey('approval-approve'),
-              kind: DesktopButtonKind.primary,
-              busy: model.busy,
-              onPressed:
-                  enabled && detail.canApprove && draft.selected.isNotEmpty
-                  ? () => model.decide(WorkspaceApprovalAction.approve)
-                  : null,
-              child: Text(
-                detail.sshSession
-                    ? '允许所选凭据用于 SSH'
-                    : detail.programPlan != null ||
-                          detail.credential != null &&
-                              detail.credential!.delivery !=
-                                  WorkspaceCredentialDelivery.reveal
-                    ? '允许使用所选凭据'
-                    : '批准所选范围',
+            if (model.notice != null)
+              _message(context, model.notice!),
+            if (model.writeFailure != null)
+              _message(context, model.writeFailure!.message, error: true),
+            if (model.uncertain)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: DesktopButton(
+                  key: const ValueKey('approval-reconcile'),
+                  onPressed: model.busy ? null : model.reconcile,
+                  child: const Text('核对本次结果'),
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            DesktopButton(
-              key: const ValueKey('approval-deny'),
-              onPressed: enabled
-                  ? () => model.decide(WorkspaceApprovalAction.deny)
-                  : null,
-              child: const Text('拒绝申请'),
-            ),
-          ] else ...[
-            Text(
-              r.state.label,
-              style: libraryText(context, 25, color: c.accent),
-            ),
-            if (detail.decisionUnavailableReason != null)
-              _message(context, detail.decisionUnavailableReason!),
-            const SizedBox(height: 18),
-            Text(
-              '批准 ${detail.approved.length} 项',
-              style: libraryText(context, 14),
-            ),
-            if (detail.fieldExpiresAt != null)
-              Text(
-                '普通范围至 ${libraryLocalDateTime(detail.fieldExpiresAt!)}',
-                style: libraryText(context, 13, color: c.muted),
+            if (model.needsReview || model.writeFailure?.code == 'conflict') ...[
+              _message(
+                context,
+                '请求范围已变化，原选择已保留。请重新读取并核对。',
+                error: true,
               ),
-            if (detail.credentialSessionBound)
-              Text(
-                '凭据：不限时（限本聊天）',
-                style: libraryText(context, 13, color: c.muted, height: 1.8),
-              ),
-            if (detail.credentialExpiresAt != null)
-              Text(
-                '凭据至 ${libraryLocalDateTime(detail.credentialExpiresAt!)}',
-                style: libraryText(context, 13, color: c.muted),
-              ),
-            if (r.state == WorkspaceApprovalState.approved) ...[
-              const SizedBox(height: 22),
-              DesktopButton(
-                key: const ValueKey('approval-revoke'),
-                kind: DesktopButtonKind.danger,
-                onPressed: model.canDecide
-                    ? () => model.decide(WorkspaceApprovalAction.revoke)
-                    : null,
-                child: const Text('撤销本次全部范围'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: DesktopButton(
+                  key: const ValueKey('approval-review-current'),
+                  onPressed: model.frozen ? null : model.reviewCurrent,
+                  child: const Text('重新读取并核对'),
+                ),
               ),
             ],
-            if (widget.onHistory != null) ...[
-              const SizedBox(height: 12),
-              DesktopButton(
-                onPressed: model.frozen ? null : () => widget.onHistory!(r.id),
-                child: const Text('查看授权历史'),
-              ),
-            ],
-          ],
-          if (model.notice != null) ...[
-            const SizedBox(height: 14),
-            _message(context, model.notice!),
-          ],
-          if (model.writeFailure != null) ...[
-            const SizedBox(height: 14),
-            _message(context, model.writeFailure!.message, error: true),
-          ],
-          if (model.uncertain)
-            DesktopButton(
-              key: const ValueKey('approval-reconcile'),
-              onPressed: model.busy ? null : model.reconcile,
-              child: const Text('核对本次结果'),
-            ),
-          if (model.needsReview || model.writeFailure?.code == 'conflict') ...[
-            const SizedBox(height: 12),
-            _message(context, '请求范围已变化，原选择已保留。请重新读取并核对。', error: true),
-            DesktopButton(
-              key: const ValueKey('approval-review-current'),
-              onPressed: model.frozen ? null : model.reviewCurrent,
-              child: const Text('重新读取并核对'),
-            ),
           ],
         ],
       ),
@@ -740,20 +766,31 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
   Widget _content(BuildContext context, double width) {
     final c = UiPalette.of(context), d = model.detail;
     if (d == null) {
+      final allClear =
+          !model.loading &&
+          !model.reading &&
+          model.readFailure == null &&
+          model.filter == WorkspaceApprovalFilter.pending &&
+          model.keyword.isEmpty;
       return Center(
-        child: Text(
-          model.reading
-              ? '正在读取请求…'
-              : model.readFailure != null
-              ? '请求读取失败，可重新读取。'
-              : '选择请求查看申请范围。',
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 20),
+          child: Text(
+            model.reading
+                ? '正在读取请求…'
+                : model.readFailure != null
+                ? '请求读取失败，可重新读取。'
+                : allClear
+                ? '没有待处理的申请'
+                : '选择请求查看申请范围。',
+            style: libraryText(context, 14, color: c.muted),
+          ),
         ),
       );
     }
-    final fold = MediaQuery.textScalerOf(context).scale(14) > 20 || width < 650;
     final content = Padding(
       key: const ValueKey('approval-content'),
-      padding: EdgeInsets.all(width < 1000 ? 24 : 30),
+      padding: EdgeInsets.all(width < 900 ? 22 : 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -871,31 +908,20 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
     );
     return DesktopEntrance(
       key: ValueKey(d.request.id),
-      child: Container(
-        key: const ValueKey('approval-card'),
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: c.paper,
-          border: Border.all(color: c.line),
-          borderRadius: BorderRadius.circular(11),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1050),
+          child: Container(
+            key: const ValueKey('approval-card'),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: c.paper,
+              border: Border.all(color: c.line),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: content,
+          ),
         ),
-        child: fold
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [content, _decision(context, true)],
-              )
-            : IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: content),
-                    SizedBox(
-                      width: width < 1000 ? 210 : 234,
-                      child: _decision(context, false),
-                    ),
-                  ],
-                ),
-              ),
       ),
     );
   }
@@ -975,7 +1001,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
                       if (model.loading)
                         const Padding(
                           padding: EdgeInsets.only(top: 8),
-                          child: Text('正在读取请求…'),
+                          child: LinearProgressIndicator(minHeight: 2),
                         ),
                     ],
                   ),
@@ -984,7 +1010,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
                   child: ListView(
                     key: const ValueKey('approval-inbox-list'),
                     controller: _list,
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 20),
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 16),
                     children: [
                       if (result?.items.isEmpty == true)
                         Padding(
@@ -1001,15 +1027,15 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
                       for (final r
                           in result?.items ?? <WorkspaceApprovalSummary>[])
                         Padding(
-                          padding: const EdgeInsets.only(bottom: 5),
+                          padding: const EdgeInsets.only(bottom: 4),
                           child: DesktopButton(
                             key: ValueKey('approval-select-${r.id}'),
                             kind: DesktopButtonKind.quiet,
                             selected: model.selection == r.id,
                             alignment: Alignment.centerLeft,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 17,
+                              horizontal: 12,
+                              vertical: 11,
                             ),
                             onPressed: model.frozen
                                 ? null
@@ -1017,47 +1043,15 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  r.agentClaim.isEmpty
-                                      ? r.chatClaim
-                                      : r.agentClaim,
-                                  style: libraryText(
-                                    context,
-                                    12,
-                                    color: c.muted,
-                                  ),
-                                ),
-                                const SizedBox(height: 9),
-                                Text(
-                                  r.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: libraryText(
-                                    context,
-                                    15,
-                                    weight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  r.purpose,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: libraryText(
-                                    context,
-                                    12,
-                                    color: c.muted,
-                                    height: 1.65,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
                                 Wrap(
                                   alignment: WrapAlignment.spaceBetween,
-                                  spacing: 8,
-                                  runSpacing: 6,
+                                  spacing: 6,
+                                  runSpacing: 4,
                                   children: [
                                     Text(
-                                      r.kind.label,
+                                      r.agentClaim.isEmpty
+                                          ? r.chatClaim
+                                          : r.agentClaim,
                                       style: libraryText(
                                         context,
                                         12,
@@ -1069,10 +1063,53 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
                                       style: libraryText(
                                         context,
                                         12,
-                                        color: c.muted,
+                                        color:
+                                            r.state ==
+                                                WorkspaceApprovalState.pending
+                                            ? c.accent
+                                            : r.state ==
+                                                  WorkspaceApprovalState
+                                                      .approved
+                                            ? c.success
+                                            : c.muted,
                                       ),
                                     ),
                                   ],
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  r.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: libraryText(
+                                    context,
+                                    14,
+                                    weight: FontWeight.w600,
+                                    height: 1.45,
+                                  ),
+                                ),
+                                if (r.purpose.isNotEmpty) ...[
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    r.purpose,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: libraryText(
+                                      context,
+                                      12,
+                                      color: c.muted,
+                                      height: 1.5,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 5),
+                                Text(
+                                  r.kind.label,
+                                  style: libraryText(
+                                    context,
+                                    11.5,
+                                    color: c.muted,
+                                  ),
                                 ),
                               ],
                             ),
@@ -1131,6 +1168,10 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (model.detail != null)
+                    _actionBar(context, bounds.maxWidth - sidebar),
+                  if (model.reading)
+                    const LinearProgressIndicator(minHeight: 2),
                   if (model.readFailure != null)
                     Padding(
                       padding: const EdgeInsets.all(16),

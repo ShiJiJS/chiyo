@@ -477,4 +477,110 @@ void main() {
       expect(port.commands, hasLength(1));
     },
   );
+
+  test(
+    'defaults to pending, auto-advances after confirm without switching filter, and in-page select skips list requery',
+    () async {
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      var listQueries = 0;
+      port.queryOverride = (q, keep) {
+        listQueries++;
+        return port.inner.query(q, keepSelection: keep);
+      };
+      await m.load();
+      expect(listQueries, 1);
+      expect(m.selection, 'import');
+
+      // In-page select should only read detail without re-querying list.
+      final hold = Completer<WorkspaceProposalDetail>();
+      port.readOverride = (id) =>
+          id == 'update' ? hold.future : port.inner.read(id);
+      final switching = m.select('update');
+      expect(listQueries, 1);
+      expect(m.reading, isTrue);
+      expect(m.detail?.summary.id, 'import');
+      expect(m.canConfirm, isFalse);
+      hold.complete(await port.inner.read('update'));
+      await switching;
+      expect(listQueries, 1);
+      expect(m.detail?.summary.id, 'update');
+      expect(m.canConfirm, isTrue);
+      port.readOverride = null;
+
+      // Background refresh keeps buttons enabled and does not flash loading.
+      final bgQuery = Completer<WorkspaceProposalResults>();
+      port.queryOverride = (q, keep) => bgQuery.future;
+      final bg = m.load(background: true);
+      expect(m.loading, isFalse);
+      expect(m.canConfirm, isTrue);
+      port.queryOverride = null;
+      bgQuery.complete(
+        await port.inner.query(
+          const WorkspaceProposalQuery(filter: WorkspaceProposalFilter.pending),
+          keepSelection: 'update',
+        ),
+      );
+      await bg;
+
+      // Confirming stays in pending and auto-advances to remaining proposal.
+      await m.decide(WorkspaceProposalAction.confirm);
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, 'update');
+      expect(m.selection, 'import');
+      expect(m.detail!.summary.id, 'import');
+    },
+  );
+
+  test(
+    'select read failure blocks stale confirm; post-commit read failure recovers; tail drain and resetView stay in pending',
+    () async {
+      await m.load();
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.results!.items.map((x) => x.id).toList(), ['import', 'update']);
+
+      // 1. Failed in-page select preserves previous detail while blocking stale confirm/reject.
+      port.readOverride = (id) => id == 'update'
+          ? Future.error(const WorkspaceFailure('offline', '详情读取失败'))
+          : port.inner.read(id);
+      await m.select('update');
+      expect(m.reading, isFalse);
+      expect(m.readFailure?.code, 'offline');
+      expect(m.detail?.summary.id, 'import');
+      expect(m.canConfirm, isFalse);
+      expect(m.canReject, isFalse);
+      port.readOverride = null;
+
+      // 2. Tail item rejection moves to idx - 1 ('import'), and post-commit read failure recovers without replay.
+      await m.select('update');
+      final beforeCommands = port.commands.length;
+      port.queryOverride = (_, _) =>
+          Future.error(const WorkspaceFailure('offline', '队列刷新失败'));
+      await m.decide(WorkspaceProposalAction.reject);
+      expect(port.commands.length, beforeCommands + 1);
+      expect(m.busy, isFalse);
+      expect(m.readFailure?.code, 'offline');
+      expect(m.lastHandledId, 'update');
+      expect(m.notice, contains('已拒绝'));
+      port.queryOverride = null;
+      await m.load();
+      expect(m.readFailure, isNull);
+      expect(m.selection, 'import');
+
+      // 3. Rejecting the last pending proposal drains the queue while staying in pending.
+      await m.decide(WorkspaceProposalAction.reject);
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.results!.items, isEmpty);
+      expect(m.selection, isNull);
+      expect(m.detail, isNull);
+      expect(m.lastHandledId, 'import');
+
+      // 4. resetView() returns to pending filter and clears lastHandledId.
+      await m.setFilter(WorkspaceProposalFilter.all);
+      expect(m.filter, WorkspaceProposalFilter.all);
+      m.resetView();
+      await m.load();
+      expect(m.filter, WorkspaceProposalFilter.pending);
+      expect(m.lastHandledId, isNull);
+    },
+  );
 }

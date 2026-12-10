@@ -106,17 +106,17 @@ void main() {
   for (final width in [1440.0, 1280.0]) {
     for (final dark in [false, true]) {
       testWidgets(
-        'R09 approval frame and decision rail match reference at $width dark=$dark',
+        'approval sticky action bar and card frame align at $width dark=$dark',
         (t) async {
           await start(t, dark: dark, width: width, scale: 1);
+          final sidebar = width <= 1300 ? 275.0 : 300.0;
+          final bar = t.getRect(find.byKey(const ValueKey('approval-decision')));
           final frame = t.getRect(find.byKey(const ValueKey('approval-card')));
-          expect(frame.left, closeTo(width == 1440 ? 324 : 294, 2));
-          expect(frame.top, closeTo(width == 1440 ? 90 : 85, 2));
-          expect(frame.width, closeTo(width == 1440 ? 1092 : 967, 2));
-          expect(
-            t.getSize(find.byKey(const ValueKey('approval-decision'))).width,
-            width == 1440 ? 234 : 210,
-          );
+          expect(bar.left, closeTo(sidebar, 2));
+          expect(bar.top, closeTo(66, 2));
+          expect(bar.width, closeTo(width - sidebar, 2));
+          expect(frame.top, greaterThanOrEqualTo(bar.bottom));
+          expect(frame.right, lessThanOrEqualTo(width));
           await capture(
             t,
             'matrix-approvals-${width.toInt()}-${dark ? 'dark' : 'light'}',
@@ -163,6 +163,13 @@ void main() {
       await t.pumpAndSettle();
       await capture(t, 'approval-1440-light-server-review');
       await tap(t, find.byKey(const ValueKey('approval-approve')));
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'server');
+      expect(m.selection, isNot('server'));
+      expect((await s.loadSummary()).pending, 4);
+      await t.runAsync(m.openLastHandled);
+      await t.pumpAndSettle();
+      expect(m.selection, 'server');
       expect(m.detail!.request.state, WorkspaceApprovalState.approved);
       expect(m.detail!.approved, {wanted.id});
       expect(m.detailScroll, 0);
@@ -171,7 +178,6 @@ void main() {
         m.detail!.decidedAt!.add(const Duration(hours: 4)),
       );
       expect(m.detail!.credentialExpiresAt, isNull);
-      expect((await s.loadSummary()).pending, 4);
       await capture(t, 'approval-1440-light-decided');
       await tap(t, find.byKey(const ValueKey('approval-revoke')));
       expect(m.detail!.request.state, WorkspaceApprovalState.revoked);
@@ -266,15 +272,17 @@ void main() {
       await t.pumpAndSettle();
       await capture(t, 'approval-1280-dark-200-file-scope');
       await tap(t, find.byKey(const ValueKey('approval-approve')));
-      expect(m.detail!.approved, contains(entry.id));
-      expect(m.detail!.fileVersions[file.id], 1);
-      expect((await s.approvals.read('resume')).fileVersions[file.id], 1);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'resume');
+      final approvedResume = await s.approvals.read('resume');
+      expect(approvedResume.approved, contains(entry.id));
+      expect(approvedResume.fileVersions[file.id], 1);
     },
   );
   testWidgets(
     'env and focus plans have contextual tips; focus approval remains disabled and rejection is real',
     (t) async {
-      await start(t);
+      final s = await start(t);
       final m = model(t);
       await tap(t, find.byKey(const ValueKey('approval-select-token')));
       expect(find.textContaining('GH_TOKEN →'), findsOneWidget);
@@ -298,7 +306,12 @@ void main() {
       await t.pumpAndSettle();
       await capture(t, 'approval-1440-light-focus-unavailable');
       await tap(t, find.byKey(const ValueKey('approval-deny')));
-      expect(m.detail!.request.state, WorkspaceApprovalState.denied);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'fill');
+      expect(
+        (await s.approvals.read('fill')).request.state,
+        WorkspaceApprovalState.denied,
+      );
     },
   );
   testWidgets(
@@ -328,7 +341,9 @@ void main() {
       s.setScenario(SampleWorkspaceScenario.ready);
       await tap(t, find.byKey(const ValueKey('approval-reconcile')));
       expect(m.uncertain, false);
-      expect(m.detail!.approved, selection);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'server');
+      expect((await s.approvals.read('server')).approved, selection);
       expect(
         (await s.credentials.history(
           const WorkspaceRecordRef(WorkspaceRecordKind.credential, 'sshkey'),
@@ -374,7 +389,12 @@ void main() {
         WorkspaceApprovalState.pending,
       );
       await tap(t, find.byKey(const ValueKey('approval-approve')));
-      expect(m.detail!.request.state, WorkspaceApprovalState.approved);
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'server');
+      expect(
+        (await s.approvals.read('server')).request.state,
+        WorkspaceApprovalState.approved,
+      );
     },
   );
   testWidgets(
@@ -382,6 +402,8 @@ void main() {
     (t) async {
       final s = await start(t), m = model(t);
       await tap(t, find.byKey(const ValueKey('approval-approve')));
+      await t.runAsync(m.openLastHandled);
+      await t.pumpAndSettle();
       expect(find.text('尚无使用记录。批准不等于已经启动程序。'), findsOneWidget);
       final expiry = m.detail!.credentialExpiresAt;
       await tap(t, find.byKey(const ValueKey('preview-guide')));
@@ -456,6 +478,8 @@ void main() {
       await start(t, dark: true);
       final m = model(t);
       await tap(t, find.byKey(const ValueKey('approval-approve')));
+      await t.runAsync(m.openLastHandled);
+      await t.pumpAndSettle();
       await tap(t, find.byKey(const ValueKey('preview-guide')));
       await tap(t, find.byKey(const ValueKey('preview-approval-executions')));
       final unknown = m.detail!.executions.last;
@@ -484,6 +508,8 @@ void main() {
     (t) async {
       final s = await start(t), m = model(t);
       await tap(t, find.byKey(const ValueKey('approval-approve')));
+      await t.runAsync(m.openLastHandled);
+      await t.pumpAndSettle();
       await tap(t, find.byKey(const ValueKey('preview-guide')));
       await tap(t, find.byKey(const ValueKey('preview-approval-expire')));
       expect(m.selection, 'server');
@@ -492,6 +518,10 @@ void main() {
       await tap(t, find.byKey(const ValueKey('preview-guide')));
       await tap(t, find.text('重置预览资料'));
       await tap(t, find.byKey(const ValueKey('approval-approve')));
+      if (m.lastHandledId != null) {
+        await t.runAsync(m.openLastHandled);
+        await t.pumpAndSettle();
+      }
       await tap(t, find.byKey(const ValueKey('preview-guide')));
       await tap(t, find.byKey(const ValueKey('preview-approval-session-end')));
       expect(m.selection, 'server');
@@ -579,6 +609,10 @@ void main() {
       expect(find.text('1 小时'), findsNothing);
       await tap(t, find.text('4 小时').last);
       await tap(t, find.byKey(const ValueKey('approval-approve')));
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(m.lastHandledId, 'organize');
+      await t.runAsync(m.openLastHandled);
+      await t.pumpAndSettle();
       expect(m.detail!.approved, scopes.skip(1).map((x) => x.id).toSet());
       expect(
         m.detail!.fieldExpiresAt,
@@ -590,6 +624,43 @@ void main() {
       expect(after.values, before.values);
       expect(after.record.tags, before.record.tags);
       expect(m.detail!.executions, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'sticky approval bar stays fixed during detail scroll and draining pending queue shows empty-state actions',
+    (t) async {
+      await start(t, width: 1280, scale: 1);
+      final m = model(t);
+      final barBefore = t.getRect(
+        find.byKey(const ValueKey('approval-decision')),
+      );
+      final scroll = t.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('approval-detail-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await t.pumpAndSettle();
+      final barAfter = t.getRect(
+        find.byKey(const ValueKey('approval-decision')),
+      );
+      expect(barAfter.top, barBefore.top);
+      expect(find.byKey(const ValueKey('approval-deny')).hitTestable(), findsOneWidget);
+
+      // Drain all 5 pending requests cleanly from the sticky bar.
+      while (m.results!.items.isNotEmpty) {
+        await tap(t, find.byKey(const ValueKey('approval-deny')));
+      }
+      expect(m.filter, WorkspaceApprovalFilter.pending);
+      expect(find.text('没有待处理的申请'), findsOneWidget);
+      expect(find.text('查看已处理'), findsNothing);
+      expect(find.text('查看全部'), findsNothing);
+      expect(find.text('查看刚才处理'), findsNothing);
+      expect(t.takeException(), isNull);
     },
   );
 }

@@ -175,10 +175,14 @@ void main() {
         await t.tap(approve);
         await settle(t);
         expect(model.writeFailure, isNull);
+        expect(model.filter, WorkspaceApprovalFilter.pending);
         final saved = service.owner.credentialBatches.single;
+        expect(model.lastHandledId, saved.id);
         expect(saved.items.single.decision, core.CredentialBatchItemDecision.approved);
         expect(saved.items.single.destination.ssh?.validity, 'session');
         expect(saved.items.single.expiresAt, isNull);
+        await t.runAsync(model.openLastHandled);
+        await settle(t);
         expect(model.detail!.credentialSessionBound, isTrue);
         expect(find.text('凭据：不限时（限本聊天）'), findsOneWidget);
         if (evidence.isNotEmpty) {

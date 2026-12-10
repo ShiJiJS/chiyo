@@ -517,38 +517,34 @@ void main() {
         )).state,
         WorkspaceHostState.trusted,
       );
-      // Start an explicitly reviewed batch without a modal so this check
+      // Trigger an unknown proposal decision without a modal so this check
       // isolates the root unknown-operation gate from modal navigation locks.
       await t.tap(find.byKey(const ValueKey('workspace-nav-proposals')));
       await t.pumpAndSettle();
-      final batchModel = t
+      final proposalModel = t
           .widget<ProposalsPage>(find.byType(ProposalsPage))
           .controller;
-      await t.ensureVisible(
-        find.byKey(const ValueKey('proposal-batch-add-confirm')),
-      );
-      await t.tap(find.byKey(const ValueKey('proposal-batch-add-confirm')));
-      await t.pumpAndSettle();
       source.loseNextProposalReply = true;
-      await batchModel.batch.runPending();
+      await t.ensureVisible(find.byKey(const ValueKey('proposal-confirm')));
+      await t.tap(find.byKey(const ValueKey('proposal-confirm')));
       await t.pumpAndSettle();
-      expect(batchModel.frozen, true);
-      final queuedBatch = Completer<void>();
+      expect(proposalModel.frozen, true);
+      final queuedUnknown = Completer<void>();
       await messenger.handlePlatformMessage(
         MacPreviewDesktop.channel.name,
         const StandardMethodCodec().encodeMethodCall(
           const MethodCall('openSettings'),
         ),
-        (_) => queuedBatch.complete(),
+        (_) => queuedUnknown.complete(),
       );
-      await queuedBatch.future;
+      await queuedUnknown.future;
       await t.pumpAndSettle();
       expect(find.byType(ProposalsPage), findsOneWidget);
-      await batchModel.batch.reconcile();
+      await proposalModel.reconcile();
       await t.pumpAndSettle();
-      expect(batchModel.frozen, false);
+      expect(proposalModel.frozen, false);
       await source.demonstrateOrganization();
-      await batchModel.open('organized');
+      await proposalModel.open('organized');
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('proposal-confirm')), findsNothing);
       await t.ensureVisible(find.byKey(const ValueKey('organization-history')));
@@ -568,13 +564,13 @@ void main() {
       await t.tap(find.byKey(const ValueKey('workspace-nav-proposals')));
       await t.pumpAndSettle();
       await source.demonstrateLegacyOrganization();
-      await batchModel.open('legacy-organize');
+      await proposalModel.open('legacy-organize');
       await t.pumpAndSettle();
       await t.ensureVisible(find.byKey(const ValueKey('proposal-confirm')));
       await t.tap(find.byKey(const ValueKey('proposal-confirm')));
       await t.pumpAndSettle();
       expect(
-        batchModel.detail!.organization!.outcome,
+        proposalModel.detail!.organization!.outcome,
         WorkspaceOrganizationOutcome.applied,
       );
       await t.tap(find.byKey(const ValueKey('workspace-nav-settings')));

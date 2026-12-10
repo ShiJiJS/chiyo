@@ -108,10 +108,10 @@ void main() {
         await t.tap(approve);
         await settle(
           t,
-          () =>
-              !model.busy &&
-              model.detail!.request.state == WorkspaceApprovalState.approved,
+          () => !model.busy && model.lastHandledId == request.id,
         );
+        expect(model.filter, WorkspaceApprovalFilter.pending);
+        expect(model.detail, isNull);
         expect(model.writeFailure, isNull);
         final grant = service.agent.claim(session, request.id);
         expect(
@@ -179,12 +179,16 @@ void main() {
               !model.busy &&
               !model.loading &&
               !model.reading &&
-              model.detail!.request.state != WorkspaceApprovalState.pending,
+              model.lastHandledId == request.id,
         );
+        expect(model.filter, WorkspaceApprovalFilter.pending);
         expect(model.writeFailure, isNull);
         if (approve) {
           final grant = service.agent.claim(session, request.id);
           expect(await service.agent.read(grant.token, field), 'SYNTHETIC');
+          await t.runAsync(model.openLastHandled);
+          await t.pumpAndSettle();
+          expect(model.detail?.request.state, WorkspaceApprovalState.approved);
           final revoke = find.byKey(const ValueKey('approval-revoke'));
           await t.ensureVisible(revoke);
           await t.tap(revoke);

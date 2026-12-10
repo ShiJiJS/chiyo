@@ -2,7 +2,6 @@ import 'dart:async';
 import 'workspace_refresh.dart';
 import 'package:flutter/foundation.dart';
 import 'workspace_source.dart';
-import 'proposal_batch.dart';
 import 'proposal_passwords.dart';
 import 'proposal_reading_state.dart';
 
@@ -29,103 +28,14 @@ class ProposalDraft {
 /// Navigation keeps the controller alive; terminal source rows clear bodies.
 class ProposalsController extends ChangeNotifier {
   ProposalsController(this.source, this.changes) {
-    batch = ProposalBatch(source, onHandled: _batchHandled)
-      ..addListener(_batchChanged);
     _subscription = changes.listen((ref) {
       if (_closed) return;
       _invalidateOwnerBefore(ref);
       if (frozen) return;
-      unawaited(batch.refreshMetadata());
       unawaited(load(background: true));
     });
   }
   final WorkspaceProposalSource source;
-  late final ProposalBatch batch;
-  bool _batchWasFrozen = false;
-  ({
-    String keyword,
-    WorkspaceProposalFilter filter,
-    WorkspaceProposalKind? kind,
-    int offset,
-    String? selection,
-    double scroll,
-  })?
-  _batchLocation;
-  bool get hasBatchLocation => _batchLocation != null;
-  void rememberBatchLocation() {
-    _batchLocation ??= (
-      keyword: keyword,
-      filter: filter,
-      kind: kind,
-      offset: offset,
-      selection: selection,
-      scroll: listScroll,
-    );
-  }
-
-  void forgetBatchLocation() {
-    _batchLocation = null;
-    _notify();
-  }
-
-  Future<void> openBatchResult(String id) async {
-    if (frozen || _closed) return;
-    rememberBatchLocation();
-    await open(id);
-    final queued = batch.entry(id), c = batch.entry(id)?.command;
-    if (c != null &&
-        draft != null &&
-        detail != null &&
-        readFailure == null &&
-        _reviewedCommand(c.action, operationId: c.operationId).digest ==
-            c.digest) {
-      writeFailure = queued!.failure;
-      _notify();
-    }
-  }
-
-  Future<void> returnBatchLocation() async {
-    if (frozen || _closed || _batchLocation == null) return;
-    final b = _batchLocation!;
-    _batchLocation = null;
-    keyword = b.keyword;
-    filter = b.filter;
-    kind = b.kind;
-    offset = b.offset;
-    selection = b.selection;
-    listScroll = b.scroll;
-    detail = null;
-    viewRevision++;
-    notice = null;
-    writeFailure = null;
-    await load();
-  }
-
-  void _batchHandled(String id) {
-    _drafts.remove(id);
-    _positions[id] = 0;
-    if (selection == id) {
-      detail = null;
-      if (filter == WorkspaceProposalFilter.pending) {
-        filter = WorkspaceProposalFilter.all;
-      }
-    }
-  }
-
-  void _batchChanged() {
-    if (_closed) return;
-    final now = batch.frozen, was = _batchWasFrozen;
-    _batchWasFrozen = now;
-    if (now && !was) {
-      _generation++;
-      loading = reading = false;
-    }
-    _notify();
-    if (was && !now) {
-      unawaited(batch.refreshMetadata());
-      unawaited(load());
-    }
-  }
 
   WorkspaceProposalChange _reviewedCommand(
     WorkspaceProposalAction action, {
@@ -146,31 +56,18 @@ class ProposalsController extends ChangeNotifier {
     );
   }
 
-  bool queueForBatch(WorkspaceProposalAction action) {
-    if (action == WorkspaceProposalAction.confirm
-        ? !canQueueConfirm
-        : !canReject) {
-      return false;
-    }
-    final added = batch.stage(detail!, _reviewedCommand(action));
-    notice = added
-        ? '已保存本次审阅到批量清单；单独编辑不会自动改写清单，需明确更新。'
-        : '本次未加入；请核对提案状态和每批最多100份的范围。';
-    _notify();
-    return added;
-  }
-
   final Stream<WorkspaceRecordRef?> changes;
   late final StreamSubscription<WorkspaceRecordRef?> _subscription;
   WorkspaceProposalResults? results;
   WorkspaceProposalDetail? detail;
   WorkspaceCatalog? catalog;
   WorkspaceFailure? readFailure, writeFailure;
-  WorkspaceProposalFilter filter = WorkspaceProposalFilter.all;
+  WorkspaceProposalFilter filter = WorkspaceProposalFilter.pending;
   WorkspaceProposalKind? kind;
   String keyword = '';
   int offset = 0, limit = 20, viewRevision = 0, _generation = 0;
   String? selection, notice;
+  String? lastHandledId, lastHandledTitle;
   bool loading = false, reading = false, busy = false, _closed = false;
   double listScroll = 0;
   final _positions = <String, double>{};
@@ -192,21 +89,11 @@ class ProposalsController extends ChangeNotifier {
     _notify();
   }
 
-  bool get canQueueConfirm =>
-      canConfirm &&
-      !detail!.items.any(
-        (i) =>
-            passwords?.ready(
-              detail!.summary.id,
-              detail!.summary.version,
-              i.id,
-            ) ==
-            true,
-      );
   final _drafts = <String, ProposalDraft>{};
   WorkspaceProposalChange? _command;
   WorkspaceProposalDetail? _passwordFillBefore;
-  ProposalDraft? get draft => _drafts[selection];
+  ProposalDraft? get draft =>
+      detail == null ? _drafts[selection] : _drafts[detail!.summary.id];
   String get _positionKey => '$selection/$activeItemId';
   double get detailScroll => _positions[_positionKey] ?? 0;
   set detailScroll(double value) {
@@ -214,8 +101,7 @@ class ProposalsController extends ChangeNotifier {
   }
 
   bool get uncertain => writeFailure?.code == 'unknown_outcome';
-  bool get soloFrozen => busy || uncertain;
-  bool get frozen => soloFrozen || batch.frozen;
+  bool get frozen => busy || uncertain;
   bool get needsNewReview =>
       detail != null &&
       draft != null &&
@@ -235,7 +121,8 @@ class ProposalsController extends ChangeNotifier {
       !loading &&
       !reading &&
       readFailure == null &&
-      detail != null;
+      detail != null &&
+      selection == detail!.summary.id;
 
   bool isPasswordMissing(WorkspaceProposalItem item) {
     final summary = detail?.summary;
@@ -307,9 +194,9 @@ class ProposalsController extends ChangeNotifier {
     if (_closed || frozen) return;
     final generation = ++_generation;
     backgroundLoading = background;
-    loading = true;
-    readFailure = null;
-    _notify();
+    loading = !background || results == null;
+    if (!background) readFailure = null;
+    if (loading) _notify();
     try {
       var found = await source.query(_query(), keepSelection: selection);
       if (_closed || generation != _generation) return;
@@ -344,25 +231,29 @@ class ProposalsController extends ChangeNotifier {
       results = found;
       offset = found.offset;
       if (selection != found.selection) {
-        detail = null;
         notice = null;
+        lastHandledId = null;
+        lastHandledTitle = null;
         writeFailure = null;
       }
       selection = found.selection;
       if (selection == null) {
         detail = null;
+        readFailure = null;
         return;
       }
-      reading = true;
-      _notify();
+      reading = !background || detail == null;
+      if (reading) _notify();
       final current = await source.read(selection!);
-      final currentCatalog = await source.catalog();
+      final currentCatalog = (!background || catalog == null)
+          ? await source.catalog()
+          : catalog!;
       if (_closed || generation != _generation) return;
+      readFailure = null;
       detail = current;
       catalog = currentCatalog;
       if (!current.summary.pending) {
         _drafts.remove(current.summary.id);
-        batch.observeHandled(current);
       } else {
         _drafts.putIfAbsent(current.summary.id, () => ProposalDraft(current));
       }
@@ -374,7 +265,7 @@ class ProposalsController extends ChangeNotifier {
       }
     } finally {
       if (!_closed && generation == _generation) {
-        loading = reading = false;
+        loading = reading = backgroundLoading = false;
         _notify();
       }
     }
@@ -391,17 +282,60 @@ class ProposalsController extends ChangeNotifier {
     listScroll = 0;
     viewRevision++;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     writeFailure = null;
     await load();
+  }
+
+  Future<void> openLastHandled() async {
+    final id = lastHandledId;
+    if (id == null || frozen || _closed) return;
+    await open(id);
   }
 
   Future<void> select(String id) async {
     if (frozen || _closed) return;
     selection = id;
-    detail = null;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     writeFailure = null;
-    await load();
+    readFailure = null;
+    final inPage =
+        results != null &&
+        results!.items.any((x) => x.id == id) &&
+        catalog != null;
+    if (!inPage) {
+      await load();
+      return;
+    }
+    final generation = ++_generation;
+    loading = false;
+    backgroundLoading = false;
+    reading = true;
+    _notify();
+    try {
+      final current = await source.read(id);
+      if (_closed || generation != _generation) return;
+      detail = current;
+      if (!current.summary.pending) {
+        _drafts.remove(current.summary.id);
+      } else {
+        _drafts.putIfAbsent(current.summary.id, () => ProposalDraft(current));
+      }
+    } catch (error) {
+      if (!_closed && generation == _generation) {
+        readFailure = error is WorkspaceFailure
+            ? error
+            : const WorkspaceFailure('unavailable', '暂时无法读取提案，请重试。');
+      }
+    } finally {
+      if (!_closed && generation == _generation) {
+        reading = false;
+        _notify();
+      }
+    }
   }
 
   ProposalPasswords? _passwords;
@@ -452,6 +386,8 @@ class ProposalsController extends ChangeNotifier {
     listScroll = 0;
     viewRevision++;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     writeFailure = null;
     await load();
   }
@@ -465,6 +401,8 @@ class ProposalsController extends ChangeNotifier {
     if (frozen || _closed) return;
     offset = value;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     selection = null;
     detail = null;
     listScroll = 0;
@@ -553,26 +491,91 @@ class ProposalsController extends ChangeNotifier {
       WorkspaceProposalExpectation(detail!).check(_command!, r);
 
   Future<void> _finished(WorkspaceProposalReceipt r) async {
-    busy = false;
+    final handledId = r.proposalId;
+    final handledTitle = detail?.summary.title;
+    final stayPending = filter == WorkspaceProposalFilter.pending;
+    String? nextSelection;
+    if (stayPending) {
+      final items = results?.items ?? const <WorkspaceProposalSummary>[];
+      final oldIdx = items.indexWhere((x) => x.id == handledId);
+      final remaining = items.where((x) => x.id != handledId).toList();
+      if (remaining.isNotEmpty) {
+        nextSelection = oldIdx >= 0 && oldIdx < remaining.length
+            ? remaining[oldIdx].id
+            : remaining.last.id;
+      }
+    } else {
+      nextSelection = handledId;
+    }
+    final resultNotice = r.action == WorkspaceProposalAction.confirm
+        ? r.awaitingItemIds.isNotEmpty
+              ? '批准已记录，具体入库情况见下方。'
+              : handledTitle != null && handledTitle.isNotEmpty
+              ? '已保存「$handledTitle」，本次提案结果已记录。'
+              : '本次提案结果已记录。'
+        : handledTitle != null && handledTitle.isNotEmpty
+        ? '已拒绝「$handledTitle」，信息库没有因此改变。'
+        : '已拒绝提案，信息库没有因此改变。';
+    final generation = ++_generation;
     _command = null;
     _passwordFillBefore = null;
     writeFailure = null;
-    _drafts.remove(r.proposalId);
-    passwords?.clear(r.proposalId);
-    batch.handledElsewhere(r.proposalId);
-    detail = null;
-    _positions[r.proposalId] = 0;
-    selection = r.proposalId;
-    if (filter == WorkspaceProposalFilter.pending) {
-      filter = WorkspaceProposalFilter.all;
+    _drafts.remove(handledId);
+    passwords?.clear(handledId);
+    _positions[handledId] = 0;
+    try {
+      var found = await source.query(_query(), keepSelection: nextSelection);
+      if (_closed || generation != _generation) return;
+      if (found.selectionIndex case final index?
+          when index < found.offset || index >= found.offset + limit) {
+        found = await source.query(
+          _query(at: index ~/ limit * limit),
+          keepSelection: found.selection,
+        );
+        if (_closed || generation != _generation) return;
+      }
+      WorkspaceProposalDetail? nextDetail;
+      WorkspaceCatalog? nextCatalog = catalog;
+      if (found.selection != null) {
+        nextDetail = await source.read(found.selection!);
+        nextCatalog = await source.catalog();
+        if (_closed || generation != _generation) return;
+      }
+      results = found;
+      offset = found.offset;
+      selection = found.selection;
+      detail = nextDetail;
+      if (nextCatalog != null) catalog = nextCatalog;
+      if (nextDetail != null) {
+        if (!nextDetail.summary.pending) {
+          _drafts.remove(nextDetail.summary.id);
+        } else {
+          _drafts.putIfAbsent(
+            nextDetail.summary.id,
+            () => ProposalDraft(nextDetail!),
+          );
+        }
+      }
+      readFailure = null;
+      lastHandledId = stayPending ? handledId : null;
+      lastHandledTitle = stayPending ? handledTitle : null;
+      notice = resultNotice;
+      busy = false;
+      _notify();
+    } catch (error) {
+      if (!_closed && generation == _generation) {
+        detail = null;
+        selection = stayPending ? nextSelection : handledId;
+        lastHandledId = stayPending ? handledId : null;
+        lastHandledTitle = stayPending ? handledTitle : null;
+        notice = resultNotice;
+        readFailure = error is WorkspaceFailure
+            ? error
+            : const WorkspaceFailure('unavailable', '暂时无法读取提案，请重试。');
+        busy = false;
+        _notify();
+      }
     }
-    notice = r.action == WorkspaceProposalAction.confirm
-        ? r.awaitingItemIds.isNotEmpty
-              ? '批准已记录，具体入库情况见下方。'
-              : '本次提案结果已记录。'
-        : '已拒绝提案，信息库没有因此改变。';
-    _notify();
-    await load();
   }
 
   Future<void> decide(WorkspaceProposalAction action) async {
@@ -692,15 +695,15 @@ class ProposalsController extends ChangeNotifier {
     _drafts.clear();
     _passwordFillBefore = null;
     _positions.clear();
-    batch.clear();
-    _batchLocation = null;
     selection = null;
     detail = null;
     results = null;
     readFailure = writeFailure = null;
     notice = null;
+    lastHandledId = null;
+    lastHandledTitle = null;
     keyword = '';
-    filter = WorkspaceProposalFilter.all;
+    filter = WorkspaceProposalFilter.pending;
     kind = null;
     offset = 0;
     listScroll = 0;
@@ -717,8 +720,6 @@ class ProposalsController extends ChangeNotifier {
     }
     _readingStates.clear();
     _passwords?.removeListener(_notify);
-    batch.removeListener(_batchChanged);
-    batch.dispose();
     _generation++;
     _drafts.clear();
     _positions.clear();

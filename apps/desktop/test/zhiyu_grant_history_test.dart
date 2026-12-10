@@ -173,19 +173,22 @@ void main() {
   for (final width in [1440.0, 1280.0]) {
     for (final dark in [false, true]) {
       testWidgets(
-        'R12 history title and detail rail match reference at $width dark=$dark',
+        'history sticky action bar and detail rail align at $width dark=$dark',
         (t) async {
           await start(t, dark: dark, width: width, scale: 1);
           await history(t);
           final pane = find.byType(GrantHistoryPage);
           final title = find.descendant(of: pane, matching: find.text('授权历史'));
           expect(t.getTopLeft(title).dy, closeTo(90, 2));
+          final bar = t.getRect(find.byKey(const ValueKey('grant-action-bar')));
           final detail = t.getRect(
             find.byKey(const ValueKey('grant-history-detail-scroll')),
           );
-          // The scroll viewport excludes the detail pane's 1px left border.
+          // The detail pane excludes its 1px left border.
+          expect(bar.width + 1, width - 350);
+          expect(bar.top, 66);
           expect(detail.width + 1, width - 350);
-          expect(detail.top, 66);
+          expect(detail.top, greaterThanOrEqualTo(bar.bottom));
           await capture(
             t,
             'matrix-history-${width.toInt()}-${dark ? 'dark' : 'light'}',
@@ -202,6 +205,13 @@ void main() {
       final s = await start(t);
       await tap(t, find.byKey(const ValueKey('workspace-nav-approvals')));
       await tap(t, find.byKey(const ValueKey('approval-approve')));
+      await t.runAsync(
+        () => t
+            .widget<ApprovalsPage>(find.byType(ApprovalsPage))
+            .controller
+            .openLastHandled(),
+      );
+      await t.pumpAndSettle();
       final approval = t
           .widget<ApprovalsPage>(find.byType(ApprovalsPage))
           .controller;
@@ -492,6 +502,58 @@ void main() {
       expect(find.text('没有匹配的授权记录。'), findsOneWidget);
       t.view.physicalSize = const Size(900, 800);
       await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'sticky history action bar stays fixed during scroll; quick filters and active revoke auto-advance work end-to-end',
+    (t) async {
+      final s = await start(t, width: 1280, scale: 1);
+      await s.approvals.change(decision(await s.approvals.read('server')));
+      await s.approvals.change(decision(await s.approvals.read('token')));
+      await history(t);
+      final m = model(t);
+      expect(m.filter, WorkspaceGrantFilter.all);
+
+      // Quick filter buttons directly switch state without opening the popup.
+      await tap(t, find.byKey(const ValueKey('grant-quick-filter-ended')));
+      expect(m.filter, WorkspaceGrantFilter.ended);
+      await tap(t, find.byKey(const ValueKey('grant-quick-filter-active')));
+      expect(m.filter, WorkspaceGrantFilter.active);
+      expect(m.results!.items.length, 2);
+
+      // Sticky action bar stays pinned at top while detail pane scrolls.
+      final barBefore = t.getRect(find.byKey(const ValueKey('grant-action-bar')));
+      final scroll = t.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('grant-history-detail-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await t.pumpAndSettle();
+      final barAfter = t.getRect(find.byKey(const ValueKey('grant-action-bar')));
+      expect(barAfter.top, barBefore.top);
+      expect(find.byKey(const ValueKey('grant-revoke')).hitTestable(), findsOneWidget);
+
+      // Revoking in active filter stays in active, advances to the remaining active grant,
+      // and exposes "查看刚才撤销" to inspect the revoked grant.
+      final firstId = m.selection!;
+      await tap(t, find.byKey(const ValueKey('grant-revoke')));
+      expect(m.filter, WorkspaceGrantFilter.active);
+      expect(m.lastHandledId, firstId);
+      expect(m.selection, isNot(firstId));
+      expect(m.detail!.summary.state, WorkspaceGrantState.active);
+      await tap(t, find.byKey(const ValueKey('grant-open-last-handled')));
+      expect(m.filter, WorkspaceGrantFilter.all);
+      expect(m.selection, firstId);
+      expect(m.detail!.summary.state, WorkspaceGrantState.revoked);
+
+      await tap(t, find.byKey(const ValueKey('grant-quick-filter-all')));
+      expect(m.filter, WorkspaceGrantFilter.all);
       expect(t.takeException(), isNull);
     },
   );

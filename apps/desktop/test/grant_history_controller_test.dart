@@ -202,4 +202,100 @@ void main() {
       expect(m.listScroll, 43);
     },
   );
+
+  test(
+    'defaults to all, in-page select skips list requery, background refresh does not lock revoke, and active revoke auto-advances',
+    () async {
+      expect(m.filter, WorkspaceGrantFilter.all);
+      var queries = 0;
+      history.queryOverride = (q, keep) {
+        queries++;
+        return history.inner.query(q, keepSelection: keep);
+      };
+      await m.load();
+      expect(queries, 1);
+      final firstId = m.selection!;
+      final secondId = m.results!.items
+          .firstWhere((x) => x.id != firstId)
+          .id;
+
+      // In-page select skips list requery and retains previous detail during read.
+      final hold = Completer<WorkspaceGrantDetail>();
+      history.readOverride = (id) =>
+          id == secondId ? hold.future : history.inner.read(id);
+      final switching = m.select(secondId);
+      expect(queries, 1);
+      expect(m.reading, isTrue);
+      expect(m.detail?.summary.id, firstId);
+      hold.complete(await history.inner.read(secondId));
+      await switching;
+      expect(queries, 1);
+      expect(m.detail?.summary.id, secondId);
+      history.readOverride = null;
+
+      // Background refresh keeps canRevoke enabled while active grant is shown.
+      await m.setFilter(WorkspaceGrantFilter.active);
+      expect(m.results!.items.length, 2);
+      final bg = Completer<WorkspaceGrantResults>();
+      history.queryOverride = (q, keep) => bg.future;
+      final bgTask = m.load(background: true);
+      expect(m.loading, isFalse);
+      expect(m.canRevoke, isTrue);
+      history.queryOverride = null;
+      bg.complete(
+        await history.inner.query(
+          const WorkspaceGrantQuery(filter: WorkspaceGrantFilter.active),
+          keepSelection: m.selection,
+        ),
+      );
+      await bgTask;
+
+      // Revoking in active filter stays in active and auto-advances to next active grant.
+      final revoked = m.selection!;
+      await m.revoke();
+      expect(m.filter, WorkspaceGrantFilter.active);
+      expect(m.lastHandledId, revoked);
+      expect(m.selection, isNot(revoked));
+      expect(m.detail!.summary.state, WorkspaceGrantState.active);
+    },
+  );
+
+  test(
+    'select read failure disables stale revoke and draining last active grant empties active queue with openLastHandled',
+    () async {
+      await m.setFilter(WorkspaceGrantFilter.active);
+      expect(m.results!.items.length, 2);
+      final firstId = m.selection!;
+      final secondId = m.results!.items
+          .firstWhere((x) => x.id != firstId)
+          .id;
+
+      // Failed in-page select keeps prior detail while disabling canRevoke.
+      history.readOverride = (id) => id == secondId
+          ? Future.error(const WorkspaceFailure('offline', '历史详情读取失败'))
+          : history.inner.read(id);
+      await m.select(secondId);
+      expect(m.reading, isFalse);
+      expect(m.readFailure?.code, 'offline');
+      expect(m.detail?.summary.id, firstId);
+      expect(m.canRevoke, isFalse);
+      history.readOverride = null;
+
+      // Revoke both active grants -> active list becomes empty, filter stays active, openLastHandled opens revoked record.
+      await m.select(firstId);
+      await m.revoke();
+      expect(m.selection, secondId);
+      await m.revoke();
+      expect(m.filter, WorkspaceGrantFilter.active);
+      expect(m.results!.items, isEmpty);
+      expect(m.selection, isNull);
+      expect(m.detail, isNull);
+      expect(m.lastHandledId, secondId);
+
+      await m.openLastHandled();
+      expect(m.filter, WorkspaceGrantFilter.all);
+      expect(m.selection, secondId);
+      expect(m.detail!.summary.state, WorkspaceGrantState.revoked);
+    },
+  );
 }

@@ -7,7 +7,6 @@ import 'proposal_editor.dart';
 import 'proposal_reading.dart';
 import 'proposal_read_dialog.dart';
 import 'proposals_controller.dart';
-import 'proposal_batch_dialog.dart';
 import 'organization_reading.dart';
 import 'workspace_source.dart';
 import 'proposal_passwords.dart';
@@ -341,29 +340,6 @@ class _ProposalsPageState extends State<ProposalsPage> {
     }
   }
 
-  Future<void> _showBatch() async {
-    if (m.soloFrozen) return;
-    if (m.hasBatchLocation && !m.batch.frozen) await m.returnBatchLocation();
-    if (!mounted) return;
-    m.rememberBatchLocation();
-    String? selected;
-    widget.onModalChanged?.call(true);
-    try {
-      selected = await showDesktopDialog<String>(
-        context,
-        barrierDismissible: false,
-        builder: (_) => ProposalBatchDialog(batch: m.batch),
-      );
-    } finally {
-      widget.onModalChanged?.call(false);
-    }
-    if (selected != null) {
-      await m.openBatchResult(selected);
-    } else {
-      m.forgetBatchLocation();
-    }
-  }
-
   Widget _header(BuildContext context) {
     final c = UiPalette.of(context);
     return Padding(
@@ -400,7 +376,11 @@ class _ProposalsPageState extends State<ProposalsPage> {
             spacing: 5,
             runSpacing: 5,
             children: [
-              for (final f in WorkspaceProposalFilter.values)
+              for (final f in const [
+                WorkspaceProposalFilter.pending,
+                WorkspaceProposalFilter.all,
+                WorkspaceProposalFilter.handled,
+              ])
                 DesktopButton(
                   key: ValueKey('proposal-filter-${f.name}'),
                   selected: m.filter == f,
@@ -435,21 +415,21 @@ class _ProposalsPageState extends State<ProposalsPage> {
   }
 
   Widget _row(BuildContext context, WorkspaceProposalSummary r) => Padding(
-    padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
+    padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
     child: DesktopButton(
       key: ValueKey('proposal-row-${r.id}'),
       selected: m.selection == r.id,
       kind: DesktopButtonKind.quiet,
       alignment: Alignment.centerLeft,
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 17),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       onPressed: m.frozen ? null : () => m.select(r.id),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
             alignment: WrapAlignment.spaceBetween,
-            spacing: 8,
-            runSpacing: 5,
+            spacing: 6,
+            runSpacing: 4,
             children: [
               Text(
                 r.kind.label,
@@ -471,17 +451,19 @@ class _ProposalsPageState extends State<ProposalsPage> {
               ),
             ],
           ),
-          const SizedBox(height: 9),
+          const SizedBox(height: 5),
           Text(
             r.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: libraryText(
               context,
-              15,
+              14,
               weight: FontWeight.w600,
-              height: 1.7,
+              height: 1.45,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
           Text(
             [
               if (r.agentClaim.isNotEmpty) r.agentClaim,
@@ -490,18 +472,9 @@ class _ProposalsPageState extends State<ProposalsPage> {
             ].join(' · '),
             style: libraryText(context, 12, color: UiPalette.of(context).muted),
           ),
-          if (m.batch.entry(r.id) case final queued?)
-            Text(
-              '本批次：${queued.action == WorkspaceProposalAction.confirm ? '确认' : '拒绝'} · ${queued.status.label}',
-              style: libraryText(
-                context,
-                12,
-                color: UiPalette.of(context).accent,
-              ),
-            ),
           Text(
             libraryLocalDateTime(r.at),
-            style: libraryText(context, 12, color: UiPalette.of(context).muted),
+            style: libraryText(context, 11.5, color: UiPalette.of(context).muted),
           ),
         ],
       ),
@@ -518,17 +491,6 @@ class _ProposalsPageState extends State<ProposalsPage> {
             '${r.total} 份提案 · ${r.pending} 份待确认',
             style: libraryText(context, 12, color: UiPalette.of(context).muted),
           ),
-          const SizedBox(height: 8),
-          if (m.batch.entries.isNotEmpty)
-            DesktopButton(
-              key: const ValueKey('proposal-batch-open'),
-              onPressed: m.soloFrozen || m.batch.entries.isEmpty
-                  ? null
-                  : _showBatch,
-              child: Text(
-                '${m.hasBatchLocation ? '返回本批次' : '批量清单'} · ${m.batch.entries.length}份',
-              ),
-            ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -862,17 +824,146 @@ class _ProposalsPageState extends State<ProposalsPage> {
                 child: const Text('核对后来发生的修改'),
               ),
             ),
-          if (d.summary.kind != WorkspaceProposalKind.deletion) ...[
-            const SizedBox(height: 18),
-            Align(
-              alignment: Alignment.centerRight,
-              child: DesktopButton(
-                key: ValueKey('proposal-edit-${item.id}'),
-                onPressed: m.canEdit ? () => _edit(item) : null,
-                child: const Text('编辑提案'),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionBar(BuildContext context, WorkspaceProposalDetail d) {
+    final c = UiPalette.of(context), s = d.summary;
+    final activeItem = m.reviewItems
+        .where((i) => i.id == m.activeItemId)
+        .firstOrNull;
+    final missingPasswordItems = s.pending
+        ? d.items.where(m.isPasswordMissing).toList()
+        : const <WorkspaceProposalItem>[];
+    return Container(
+      key: const ValueKey('proposal-action-bar'),
+      padding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width <= 1300 ? 16 : 24,
+        vertical: 12,
+      ),
+      decoration: BoxDecoration(
+        color: c.paper,
+        border: Border(bottom: BorderSide(color: c.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 14,
+            runSpacing: 10,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 6,
+                children: [
+                  ProposalPill(
+                    proposalStateLabel(s),
+                    color: s.status == WorkspaceProposalStatus.pending
+                        ? c.warning
+                        : s.status == WorkspaceProposalStatus.completed
+                        ? c.success
+                        : c.muted,
+                    background: s.status == WorkspaceProposalStatus.pending
+                        ? c.credentialSurface
+                        : s.status == WorkspaceProposalStatus.completed
+                        ? c.successSurface
+                        : c.rail,
+                  ),
+                  if (d.items.length > 1 && d.organization == null)
+                    Text(
+                      '共 ${d.items.length} 条信息',
+                      style: libraryText(context, 13, color: c.muted),
+                    ),
+                  if (missingPasswordItems.isNotEmpty)
+                    DesktopButton(
+                      kind: DesktopButtonKind.quiet,
+                      fontSize: 13,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      minimumSize: const Size(0, 30),
+                      onPressed: m.frozen
+                          ? null
+                          : () => m.selectItem(missingPasswordItems.first.id),
+                      child: Text(
+                        '待补填密码（${missingPasswordItems.length}）',
+                        style: libraryText(context, 13, color: c.warning),
+                      ),
+                    ),
+                ],
+              ),
+              if (s.pending)
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (d.organization == null &&
+                        s.kind != WorkspaceProposalKind.deletion &&
+                        s.kind != WorkspaceProposalKind.organization &&
+                        activeItem != null)
+                      DesktopButton(
+                        key: ValueKey('proposal-edit-${activeItem.id}'),
+                        kind: DesktopButtonKind.quiet,
+                        onPressed: m.canEdit ? () => _edit(activeItem) : null,
+                        child: const Text('编辑提案'),
+                      ),
+                    DesktopButton(
+                      key: const ValueKey('proposal-reject'),
+                      onPressed: m.canReject
+                          ? () => m.decide(WorkspaceProposalAction.reject)
+                          : null,
+                      child: const Text('拒绝提案'),
+                    ),
+                    DesktopButton(
+                      key: const ValueKey('proposal-confirm'),
+                      kind: DesktopButtonKind.primary,
+                      busy: m.busy,
+                      onPressed: m.canConfirm
+                          ? () => m.decide(WorkspaceProposalAction.confirm)
+                          : null,
+                      child: Text(
+                        s.kind == WorkspaceProposalKind.addition
+                            ? '保存整份提案'
+                            : d.organization?.legacyReview == true
+                            ? '确认旧版整批分类'
+                            : s.kind == WorkspaceProposalKind.deletion
+                            ? '确认移入回收站'
+                            : '保存整份修改',
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          if (m.busy)
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (m.notice != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                m.notice!,
+                style: libraryText(context, 13, color: c.muted),
               ),
             ),
-          ],
+          if (m.readFailure != null ||
+              (!m.frozen &&
+                  (m.needsReview || m.writeFailure?.code == 'conflict')))
+            _feedback(context),
+          if (m.writeFailure != null || m.uncertain)
+            Container(
+              key: _outcome,
+              child: _feedback(context, writes: true),
+            ),
         ],
       ),
     );
@@ -881,377 +972,310 @@ class _ProposalsPageState extends State<ProposalsPage> {
   Widget _content(BuildContext context) {
     final d = m.detail, c = UiPalette.of(context);
     if (d == null) {
+      final allClear =
+          !m.loading &&
+          !m.reading &&
+          m.readFailure == null &&
+          m.filter == WorkspaceProposalFilter.pending &&
+          m.keyword.isEmpty &&
+          m.kind == null;
       return SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _feedback(context),
-            Padding(
-              padding: const EdgeInsets.all(30),
-              child: Text(
-                m.loading || m.reading ? '正在读取提案…' : '选择一份提案进行核对',
+        child: Padding(
+          padding: const EdgeInsets.all(30),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (m.readFailure != null) _feedback(context),
+              Text(
+                m.loading || m.reading
+                    ? '正在读取提案…'
+                    : allClear
+                    ? '没有待确认的提案'
+                    : '选择一份提案进行核对',
                 style: libraryText(context, 14, color: c.muted),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
     final s = d.summary;
-    return SingleChildScrollView(
-      key: const ValueKey('proposal-detail-scroll'),
-      controller: _detail,
-      padding: EdgeInsets.all(
-        MediaQuery.sizeOf(context).width <= 1300 ? 19 : 24,
-      ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1050),
-          child: DesktopEntrance(
-            key: ValueKey(s.id),
-            child: Container(
-              key: const ValueKey('proposal-paper'),
-              padding: const EdgeInsets.all(32),
-              decoration: BoxDecoration(
-                color: c.paper,
-                border: Border.all(color: c.line),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _feedback(context),
-                  Container(
-                    padding: const EdgeInsets.only(bottom: 27),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _actionBar(context, d),
+        if (m.reading) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: SingleChildScrollView(
+            key: const ValueKey('proposal-detail-scroll'),
+            controller: _detail,
+            padding: EdgeInsets.all(
+              MediaQuery.sizeOf(context).width <= 1300 ? 19 : 24,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1050),
+                child: DesktopEntrance(
+                  key: ValueKey(s.id),
+                  child: Container(
+                    key: const ValueKey('proposal-paper'),
+                    padding: const EdgeInsets.all(30),
                     decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(color: c.line)),
+                      color: c.paper,
+                      border: Border.all(color: c.line),
+                      borderRadius: BorderRadius.circular(10),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          spacing: 12,
-                          runSpacing: 8,
-                          children: [
-                            ProposalPill(
-                              proposalStateLabel(s),
-                              color: s.status == WorkspaceProposalStatus.pending
-                                  ? c.warning
-                                  : s.status ==
-                                        WorkspaceProposalStatus.completed
-                                  ? c.success
-                                  : c.muted,
-                              background:
-                                  s.status == WorkspaceProposalStatus.pending
-                                  ? c.credentialSurface
-                                  : s.status ==
-                                        WorkspaceProposalStatus.completed
-                                  ? c.successSurface
-                                  : c.rail,
-                            ),
-                            Text(
-                              libraryLocalDateTime(s.at),
-                              style: libraryText(context, 12, color: c.muted),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
-                        Text(
-                          s.title,
-                          style: libraryHeading(
-                            context,
-                            MediaQuery.sizeOf(context).width <= 1300 ? 24 : 27,
+                        Container(
+                          padding: const EdgeInsets.only(bottom: 24),
+                          decoration: BoxDecoration(
+                            border: Border(bottom: BorderSide(color: c.line)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                spacing: 12,
+                                runSpacing: 8,
+                                children: [
+                                  ProposalPill(
+                                    proposalStateLabel(s),
+                                    color:
+                                        s.status ==
+                                            WorkspaceProposalStatus.pending
+                                        ? c.warning
+                                        : s.status ==
+                                              WorkspaceProposalStatus.completed
+                                        ? c.success
+                                        : c.muted,
+                                    background:
+                                        s.status ==
+                                            WorkspaceProposalStatus.pending
+                                        ? c.credentialSurface
+                                        : s.status ==
+                                              WorkspaceProposalStatus.completed
+                                        ? c.successSurface
+                                        : c.rail,
+                                  ),
+                                  Text(
+                                    libraryLocalDateTime(s.at),
+                                    style: libraryText(
+                                      context,
+                                      12,
+                                      color: c.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                s.title,
+                                style: libraryHeading(
+                                  context,
+                                  MediaQuery.sizeOf(context).width <= 1300
+                                      ? 24
+                                      : 27,
+                                ),
+                              ),
+                              if (s.purpose.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  s.purpose,
+                                  style: libraryText(
+                                    context,
+                                    14,
+                                    color: c.muted,
+                                    height: 1.9,
+                                  ),
+                                ),
+                              ],
+                              if (s.agentClaim.isNotEmpty ||
+                                  s.chatClaim.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  [
+                                    s.agentClaim,
+                                    s.chatClaim,
+                                  ].where((value) => value.isNotEmpty).join(' · '),
+                                  style: libraryText(
+                                    context,
+                                    12,
+                                    color: c.muted,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                        if (s.purpose.isNotEmpty) ...[
-                          const SizedBox(height: 13),
-                          Text(
-                            s.purpose,
-                            style: libraryText(
-                              context,
-                              14,
-                              color: c.muted,
-                              height: 1.9,
+                        if (m.needsNewReview)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '提案内容或结构已变化，下方保留旧审阅。请重新审阅当前提案后再决定。',
+                                  style: libraryText(
+                                    context,
+                                    14,
+                                    color: c.warning,
+                                    height: 1.9,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                DesktopButton(
+                                  key: const ValueKey('proposal-restart-review'),
+                                  onPressed: m.frozen || m.loading || m.reading
+                                      ? null
+                                      : _restartReview,
+                                  child: const Text('重新审阅当前提案'),
+                                ),
+                              ],
                             ),
                           ),
+                        for (final notice in [
+                          ?d.notice,
+                          if (s.pending && d.items.any(m.isPasswordMissing))
+                            '请填写密码，整份内容齐全后保存。',
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(top: 20),
+                            child: Text(
+                              notice,
+                              style: libraryText(
+                                context,
+                                14,
+                                color: c.warning,
+                                height: 1.9,
+                              ),
+                            ),
+                          ),
+                        if (d.organization case final org?)
+                          OrganizationReading(
+                            report: org,
+                            onRecord: m.frozen ? null : widget.onRecord,
+                            onHistory: m.frozen ? null : widget.onHistory,
+                            onRefresh: m.frozen ? null : m.load,
+                          ),
+                        if (d.organization == null &&
+                            m.reviewItems.isNotEmpty) ...[
+                          ProposalDirectorySummary(
+                            catalog: m.catalog!,
+                            reviews: [
+                              for (final i in m.reviewItems)
+                                m.draft?.items[i.id] ??
+                                    WorkspaceProposalItemReview.fromItem(i),
+                            ],
+                          ),
+                          if (m.reviewItems.length > 1)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 20),
+                              child: ProposalItemTabs(
+                                selected: m.activeItemId!,
+                                enabled: !m.frozen,
+                                onSelected: m.selectItem,
+                                items: [
+                                  for (final item in m.reviewItems)
+                                    (
+                                      id: item.id,
+                                      title:
+                                          m.draft?.items[item.id]?.name ??
+                                          item.proposed.record.name,
+                                      attention: m.isPasswordMissing(item),
+                                      key: ValueKey('proposal-tab-${item.id}'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          for (final item in m.reviewItems)
+                            if (item.id == m.activeItemId)
+                              KeyedSubtree(
+                                key: ValueKey('proposal-active-${item.id}'),
+                                child: _item(context, item),
+                              ),
                         ],
-                        if (s.agentClaim.isNotEmpty ||
-                            s.chatClaim.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            [
-                              s.agentClaim,
-                              s.chatClaim,
-                            ].where((value) => value.isNotEmpty).join(' · '),
-                            style: libraryText(context, 12, color: c.muted),
+                        if (!s.pending &&
+                            d.targets.isEmpty &&
+                            d.organization == null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 28),
+                            child: Text(
+                              s.status == WorkspaceProposalStatus.rejected
+                                  ? '提案已拒绝，没有改动信息库。'
+                                  : '原提案内容已不可用。',
+                              style: libraryText(context, 14, color: c.muted),
+                            ),
                           ),
+                        if (d.targets.isNotEmpty &&
+                            m.source is WorkspaceProposalPreviewSource) ...[
+                          if (d.targets.length > 1)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 20),
+                              child: ProposalItemTabs(
+                                selected:
+                                    (_savedSelection[s.id] ??
+                                            d.targets.first.record)
+                                        .key,
+                                onSelected: (id) => setState(
+                                  () => _savedSelection[s.id] = d.targets
+                                      .firstWhere((t) => t.record.key == id)
+                                      .record,
+                                ),
+                                items: [
+                                  for (final target in d.targets)
+                                    (
+                                      id: target.record.key,
+                                      title: target.name,
+                                      attention: false,
+                                      key: ValueKey(
+                                        'proposal-saved-tab-${target.record.key}',
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          for (final target in d.targets)
+                            if ((_savedSelection[s.id] ??
+                                    d.targets.first.record) ==
+                                target.record)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 24),
+                                child: ProposalContentPreview(
+                                  changes: m.changes,
+                                  readStoredFile: _storedReader(d),
+                                  readingState: m.readingState(
+                                    'saved:${target.record.key}',
+                                  ),
+                                  key: ValueKey((
+                                    'saved-preview',
+                                    s.id,
+                                    target.record,
+                                    target.version,
+                                  )),
+                                  load: () =>
+                                      (m.source
+                                              as WorkspaceProposalPreviewSource)
+                                          .savedPreview(s.id, target.record),
+                                  catalog: m.catalog!,
+                                  relations:
+                                      (m.source
+                                              as WorkspaceProposalPreviewSource)
+                                          .previewRelations(),
+                                ),
+                              ),
                         ],
                       ],
                     ),
                   ),
-                  if (m.needsNewReview)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '提案内容或结构已变化，下方保留旧审阅。请重新审阅当前提案后再决定。',
-                            style: libraryText(
-                              context,
-                              14,
-                              color: c.warning,
-                              height: 1.9,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          DesktopButton(
-                            key: const ValueKey('proposal-restart-review'),
-                            onPressed: m.frozen || m.loading || m.reading
-                                ? null
-                                : _restartReview,
-                            child: const Text('重新审阅当前提案'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  for (final notice in [
-                    ?d.notice,
-                    if (s.pending && d.items.any(m.isPasswordMissing))
-                      '请填写密码，整份内容齐全后保存。',
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(top: 20),
-                      child: Text(
-                        notice,
-                        style: libraryText(
-                          context,
-                          14,
-                          color: c.warning,
-                          height: 1.9,
-                        ),
-                      ),
-                    ),
-                  if (d.organization case final org?)
-                    OrganizationReading(
-                      report: org,
-                      onRecord: m.frozen ? null : widget.onRecord,
-                      onHistory: m.frozen ? null : widget.onHistory,
-                      onRefresh: m.frozen ? null : m.load,
-                    ),
-                  if (d.organization == null && m.reviewItems.isNotEmpty) ...[
-                    ProposalDirectorySummary(
-                      catalog: m.catalog!,
-                      reviews: [
-                        for (final i in m.reviewItems)
-                          m.draft?.items[i.id] ??
-                              WorkspaceProposalItemReview.fromItem(i),
-                      ],
-                    ),
-                    if (m.reviewItems.length > 1)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 20),
-                        child: ProposalItemTabs(
-                          selected: m.activeItemId!,
-                          enabled: !m.frozen,
-                          onSelected: m.selectItem,
-                          items: [
-                            for (final item in m.reviewItems)
-                              (
-                                id: item.id,
-                                title:
-                                    m.draft?.items[item.id]?.name ??
-                                    item.proposed.record.name,
-                                attention: m.isPasswordMissing(item),
-                                key: ValueKey('proposal-tab-${item.id}'),
-                              ),
-                          ],
-                        ),
-                      ),
-                    for (final item in m.reviewItems)
-                      if (item.id == m.activeItemId)
-                        KeyedSubtree(
-                          key: ValueKey('proposal-active-${item.id}'),
-                          child: _item(context, item),
-                        ),
-                  ],
-                  if (!s.pending && d.targets.isEmpty && d.organization == null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 28),
-                      child: Text(
-                        s.status == WorkspaceProposalStatus.rejected
-                            ? '提案已拒绝，没有改动信息库。'
-                            : '原提案内容已不可用。',
-                        style: libraryText(context, 14, color: c.muted),
-                      ),
-                    ),
-                  if (d.targets.isNotEmpty &&
-                      m.source is WorkspaceProposalPreviewSource) ...[
-                    if (d.targets.length > 1)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 20),
-                        child: ProposalItemTabs(
-                          selected:
-                              (_savedSelection[s.id] ?? d.targets.first.record)
-                                  .key,
-                          onSelected: (id) => setState(
-                            () => _savedSelection[s.id] = d.targets
-                                .firstWhere((t) => t.record.key == id)
-                                .record,
-                          ),
-                          items: [
-                            for (final target in d.targets)
-                              (
-                                id: target.record.key,
-                                title: target.name,
-                                attention: false,
-                                key: ValueKey(
-                                  'proposal-saved-tab-${target.record.key}',
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    for (final target in d.targets)
-                      if ((_savedSelection[s.id] ?? d.targets.first.record) ==
-                          target.record)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 24),
-                          child: ProposalContentPreview(
-                            changes: m.changes,
-                            readStoredFile: _storedReader(d),
-                            readingState: m.readingState(
-                              'saved:${target.record.key}',
-                            ),
-                            key: ValueKey((
-                              'saved-preview',
-                              s.id,
-                              target.record,
-                              target.version,
-                            )),
-                            load: () =>
-                                (m.source as WorkspaceProposalPreviewSource)
-                                    .savedPreview(s.id, target.record),
-                            catalog: m.catalog!,
-                            relations:
-                                (m.source as WorkspaceProposalPreviewSource)
-                                    .previewRelations(),
-                          ),
-                        ),
-                  ],
-                  if (s.pending)
-                    Container(
-                      margin: const EdgeInsets.only(top: 30),
-                      padding: const EdgeInsets.only(top: 22),
-                      decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: c.line)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (d.items.length > 1 && d.organization == null)
-                            Text(
-                              '共 ${d.items.length} 条信息，填齐后一起保存。',
-                              style: libraryText(
-                                context,
-                                13,
-                                color: c.muted,
-                                height: 1.8,
-                              ),
-                            ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              DesktopButton(
-                                key: const ValueKey(
-                                  'proposal-batch-add-confirm',
-                                ),
-                                onPressed: m.canQueueConfirm
-                                    ? () => m.queueForBatch(
-                                        WorkspaceProposalAction.confirm,
-                                      )
-                                    : null,
-                                child: Text(
-                                  m.batch.entry(s.id) == null
-                                      ? '加入批量确认'
-                                      : '更新本批次的确认审阅',
-                                ),
-                              ),
-                              DesktopButton(
-                                key: const ValueKey(
-                                  'proposal-batch-add-reject',
-                                ),
-                                kind: DesktopButtonKind.quiet,
-                                onPressed: m.canReject
-                                    ? () => m.queueForBatch(
-                                        WorkspaceProposalAction.reject,
-                                      )
-                                    : null,
-                                child: const Text('加入批量拒绝'),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              DesktopButton(
-                                key: const ValueKey('proposal-reject'),
-                                kind: DesktopButtonKind.quiet,
-                                onPressed: m.canReject
-                                    ? () => m.decide(
-                                        WorkspaceProposalAction.reject,
-                                      )
-                                    : null,
-                                child: const Text('拒绝提案'),
-                              ),
-                              DesktopButton(
-                                key: const ValueKey('proposal-confirm'),
-                                kind: DesktopButtonKind.primary,
-                                onPressed: m.canConfirm
-                                    ? () => m.decide(
-                                        WorkspaceProposalAction.confirm,
-                                      )
-                                    : null,
-                                child: Text(
-                                  s.kind == WorkspaceProposalKind.addition
-                                      ? '保存整份提案'
-                                      : d.organization?.legacyReview == true
-                                      ? '确认旧版整批分类'
-                                      : s.kind == WorkspaceProposalKind.deletion
-                                      ? '确认移入回收站'
-                                      : '保存整份修改',
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (m.busy)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 14),
-                              child: LinearProgressIndicator(),
-                            ),
-                          if (m.writeFailure != null || m.uncertain)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Container(
-                                key: _outcome,
-                                child: _feedback(context, writes: true),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 
