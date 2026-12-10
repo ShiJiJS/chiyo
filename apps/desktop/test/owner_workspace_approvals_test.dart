@@ -151,6 +151,9 @@ void main() {
       model.lifetime(5);
       await model.decide(WorkspaceApprovalAction.approve);
       expect(model.writeFailure, isNull);
+      expect(model.filter, WorkspaceApprovalFilter.pending);
+      expect(model.lastHandledId, request['requestId']);
+      await model.openLastHandled();
       expect(model.detail!.request.state, WorkspaceApprovalState.approved);
       expect(model.detail!.approved, hasLength(1));
       final claimed = await call('/claim', {
