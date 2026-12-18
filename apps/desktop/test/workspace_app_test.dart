@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:info_remote/owner_client.dart';
 import 'package:info_desktop/desktop_scroll.dart';
 import 'package:info_desktop/workspace/library_page.dart';
 import 'package:info_desktop/workspace/sample_workspace_source.dart';
@@ -18,12 +19,14 @@ class _Sync extends ChangeNotifier implements WorkspaceSync {
   bool needsReview = false;
   @override
   Object? failure;
+  Object? nextError;
   @override
   DateTime? updatedAt;
   int calls = 0;
   @override
   Future<void> synchronize() async {
     calls++;
+    if (nextError case final error?) throw error;
   }
 
   void refresh() => notifyListeners();
@@ -96,6 +99,32 @@ void main() {
       sync.refresh();
       await t.pump();
       expect(find.text('同步失败，重试'), findsOneWidget);
+      final stateErrorTooltip = t.widget<Tooltip>(
+        find.ancestor(of: find.byKey(key), matching: find.byType(Tooltip)),
+      );
+      expect(stateErrorTooltip.message, contains('StateError'));
+      expect(
+        stateErrorTooltip.message,
+        isNot(contains('synthetic connection unavailable')),
+      );
+      sync.failure = const RemoteFailure('sync_operation_conflict');
+      sync.refresh();
+      await t.pump();
+      expect(find.text('同步失败，重试'), findsOneWidget);
+      final conflictTooltip = t.widget<Tooltip>(
+        find.ancestor(of: find.byKey(key), matching: find.byType(Tooltip)),
+      );
+      expect(conflictTooltip.message, contains('sync_operation_conflict'));
+      sync.nextError = const RemoteFailure('invalid_backup');
+      await t.tap(find.byKey(key));
+      await t.pump();
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.textContaining('invalid_backup'),
+        ),
+        findsOneWidget,
+      );
       expect(
         t.widget<LibraryPage>(find.byType(LibraryPage)).controller,
         same(controller),

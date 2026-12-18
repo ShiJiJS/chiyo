@@ -6,6 +6,8 @@ import 'remote_workspace_source.dart';
 import 'workspace_sync.dart';
 import 'sync_conflicts_dialog.dart';
 import 'package:flutter/material.dart';
+import 'package:info_remote/owner_client.dart';
+import 'package:info_storage/info_storage.dart';
 import '../desktop_scroll.dart';
 import '../desktop_controls.dart';
 import 'workspace_controller.dart';
@@ -29,6 +31,38 @@ import 'backup_controller.dart';
 import 'runtime_controller.dart';
 import 'proposals_controller.dart';
 import 'proposals_page.dart';
+
+@visibleForTesting
+String syncFailureSummary(Object error) {
+  final code = switch (error) {
+    RemoteFailure(:final code) => code,
+    StorageFailure(:final code) => code,
+    _ => null,
+  };
+  if (code != null) {
+    return switch (code) {
+      'sync_operation_conflict' =>
+        '同步失败（sync_operation_conflict）：存在操作序号或回执冲突',
+      'sync_base_changed' => '同步失败（sync_base_changed）：本地与服务器同步基线不一致',
+      'sync_integrity_failed' => '同步失败（sync_integrity_failed）：同步包校验失败',
+      'sync_attachment_missing' => '同步失败（sync_attachment_missing）：缺少关联附件内容',
+      'invalid_backup' => '同步失败（invalid_backup）：资料快照校验未通过',
+      'invalid_sync_unit' => '同步失败（invalid_sync_unit）：同步单元格式校验未通过',
+      'unsupported_sync' || 'unsupported_sync_format' =>
+        '同步失败（$code）：客户端与服务器同步协议或格式版本不兼容',
+      'server_unavailable' || 'server_timeout' =>
+        '同步失败（$code）：无法连接服务器或请求超时',
+      'unauthorized' => '同步失败（unauthorized）：服务器认证未通过',
+      'service_failure' => '同步失败（service_failure）：服务器处理同步提交时发生内部错误',
+      _ => '同步失败（$code）',
+    };
+  }
+  return switch (error) {
+    TimeoutException() => '同步失败（timeout）：同步请求超时',
+    FormatException() => '同步失败（format_error）：同步数据格式异常',
+    _ => '同步失败（${error.runtimeType}）',
+  };
+}
 
 /// Shared owner UI. Its composition root supplies data and owns service lifetime;
 /// this widget never creates a sample provider or opens a database.
@@ -493,7 +527,7 @@ class _WorkspaceAppState extends State<_WorkspaceSession> {
                     : const SizedBox.shrink();
               }
               final at = cache.updatedAt;
-              return TextButton.icon(
+              final button = TextButton.icon(
                 key: const ValueKey('workspace-sync'),
                 onPressed: cache.busy
                     ? null
@@ -508,8 +542,19 @@ class _WorkspaceAppState extends State<_WorkspaceSession> {
                         }
                         try {
                           await cache.synchronize();
-                        } catch (_) {
-                          /* shown below */
+                        } on Object catch (error) {
+                          if (context.mounted) {
+                            final messenger = ScaffoldMessenger.maybeOf(
+                              context,
+                            );
+                            messenger?.hideCurrentSnackBar();
+                            messenger?.showSnackBar(
+                              SnackBar(
+                                content: Text(syncFailureSummary(error)),
+                                duration: const Duration(seconds: 8),
+                              ),
+                            );
+                          }
                         }
                       },
                 icon: cache.busy
@@ -531,6 +576,12 @@ class _WorkspaceAppState extends State<_WorkspaceSession> {
                       : '服务器同步 · ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}',
                 ),
               );
+              return cache.failure != null
+                  ? Tooltip(
+                      message: syncFailureSummary(cache.failure!),
+                      child: button,
+                    )
+                  : button;
             },
           ),
         if (_synchronization == null &&
