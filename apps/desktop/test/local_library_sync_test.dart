@@ -756,4 +756,71 @@ void main() {
       }
     },
   );
+
+  test(
+    'resolveAllPreferServer resolves multi-group remote and local conflicts keeping server content',
+    () async {
+      final host = await DeviceCredentialFixture.create(replication: true);
+      final local = await _Local.create();
+      try {
+        final items = <InformationItem>[];
+        for (var i = 1; i <= 3; i++) {
+          items.add(
+            await host.runtime.run(
+              () => host.runtime.service.owner.createInformation(
+                '批量冲突$i',
+                '',
+                [FieldInput('正文', '', 'BASE_$i')],
+              ),
+            ),
+          );
+        }
+        await local.sync.connect(_profile(host));
+        expect(local.repo.items, hasLength(3));
+        for (var i = 0; i < 3; i++) {
+          final item = items[i];
+          final field = item.fields.single;
+          await host.runtime.run(
+            () => host.runtime.service.owner.correctValue(
+              FieldRef(item.id, field.id),
+              'SERVER_${i + 1}',
+            ),
+          );
+          await local.service.owner.correctValue(
+            FieldRef(item.id, field.id),
+            'LOCAL_${i + 1}',
+          );
+        }
+        final synced = await local.sync.synchronize();
+        expect(synced.needsReview, true);
+        final reviewed = await local.sync.reviewConflicts();
+        expect(reviewed, isNotEmpty);
+        expect(reviewed.first['remaining'] as int, greaterThanOrEqualTo(3));
+
+        final progressUpdates = <(int, int)>[];
+        final resolved = await local.sync.resolveAllPreferServer(
+          onProgress: (done, total) => progressUpdates.add((done, total)),
+        );
+        expect(resolved.needsReview, false);
+        expect(resolved.resolved, greaterThanOrEqualTo(3));
+        expect(progressUpdates, isNotEmpty);
+        expect(progressUpdates.last.$1, progressUpdates.last.$2);
+        expect(await local.sync.reviewConflicts(), isEmpty);
+        for (var i = 0; i < 3; i++) {
+          final id = items[i].id;
+          expect(
+            host.repo.items.singleWhere((x) => x.id == id).fields.single.value,
+            'SERVER_${i + 1}',
+          );
+          expect(
+            local.repo.items.singleWhere((x) => x.id == id).fields.single.value,
+            'SERVER_${i + 1}',
+          );
+        }
+      } finally {
+        await local.dispose();
+        await host.dispose();
+      }
+    },
+  );
 }

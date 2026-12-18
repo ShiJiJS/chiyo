@@ -139,6 +139,30 @@ class LocalLibrarySyncController extends ChangeNotifier
   }
 
   @override
+  Future<int> resolveAllPreferServer({
+    void Function(int completed, int total)? onProgress,
+  }) async {
+    await pause();
+    try {
+      final result = await sync.resolveAllPreferServer(
+        onProgress: onProgress,
+        changed: () {
+          if (!_closed) changed();
+        },
+      );
+      if (!_closed) {
+        failure = null;
+        needsReview = result.needsReview;
+        updatedAt = _clock();
+        notifyListeners();
+      }
+      return result.resolved;
+    } finally {
+      await restore();
+    }
+  }
+
+  @override
   void dispose() {
     _configurationGeneration++;
     _closed = true;

@@ -19,4 +19,7 @@ abstract interface class WorkspaceSyncReview {
     bool useIncoming,
     String operationId,
   );
+  Future<int> resolveAllPreferServer({
+    void Function(int completed, int total)? onProgress,
+  });
 }

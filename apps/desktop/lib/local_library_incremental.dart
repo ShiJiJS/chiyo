@@ -30,18 +30,113 @@ extension LocalLibraryIncrementalSync on LocalLibrarySync {
   Future<List<Map<String, Object?>>> reviewConflicts() => _reviewConnection((
     remote,
   ) async {
+    final remoteStatus = await remote.status();
+    final localStatus = await owner.exportLibrary(incremental.status);
+    final remaining = remoteStatus.conflicts + localStatus.conflicts;
     final server = await remote.conflicts();
     if (server.isNotEmpty) {
       return [
         for (final e in server.take(1))
-          {...await remote.conflict(e['cursor'] as int), 'remote': true},
+          {
+            ...await remote.conflict(e['cursor'] as int),
+            'remote': true,
+            'remaining': remaining,
+          },
       ];
     }
     return [
       for (final e in await owner.exportLibrary(() => incremental.conflicts()))
-        {...e, 'remote': false},
+        {...e, 'remote': false, 'remaining': remaining},
     ];
   });
+
+  Future<({int resolved, bool needsReview})> resolveAllPreferServer({
+    void Function(int completed, int total)? onProgress,
+    void Function()? changed,
+  }) async {
+    var resolved = 0;
+    var estimatedTotal = 0;
+    for (var pass = 0; pass < 3; pass++) {
+      var passResolved = 0;
+      await _reviewConnection((remote) async {
+        if (pass == 0) {
+          final remoteStatus = await remote.status();
+          final localStatus = await owner.exportLibrary(incremental.status);
+          estimatedTotal = remoteStatus.conflicts + localStatus.conflicts;
+          onProgress?.call(0, estimatedTotal);
+        }
+        final skippedRemote = <int>{};
+        while (true) {
+          final pending = (await remote.conflicts())
+              .map((e) => e['cursor'] as int)
+              .where((c) => !skippedRemote.contains(c))
+              .toList();
+          if (pending.isEmpty) break;
+          final cursor = pending.first;
+          try {
+            final detail = await remote.conflict(cursor);
+            await remote.resolveConflict(
+              cursor: cursor,
+              token: detail['token'] as String,
+              useIncoming: false,
+              operationId: _id(),
+            );
+            resolved++;
+            passResolved++;
+            estimatedTotal = max(estimatedTotal, resolved);
+            onProgress?.call(resolved, estimatedTotal);
+          } on RemoteFailure catch (e) {
+            if (e.code == 'sync_conflict_changed') {
+              skippedRemote.add(cursor);
+              continue;
+            }
+            rethrow;
+          }
+        }
+      });
+      var result = await synchronize(changed: changed);
+      if (!result.needsReview) {
+        onProgress?.call(resolved, resolved);
+        return (resolved: resolved, needsReview: false);
+      }
+      final skippedLocal = <int>{};
+      while (true) {
+        final pending = (await owner.exportLibrary(
+          () => incremental.conflictCursors(limit: 256),
+        )).where((c) => !skippedLocal.contains(c)).toList();
+        if (pending.isEmpty) break;
+        final cursor = pending.first;
+        try {
+          await owner.exportLibrary(() async {
+            final detail = await incremental.conflict(cursor);
+            await incremental.resolveConflict(
+              cursor: cursor,
+              token: detail['token'] as String,
+              useIncoming: true,
+              operationId: _id(),
+            );
+          });
+          resolved++;
+          passResolved++;
+          estimatedTotal = max(estimatedTotal, resolved);
+          onProgress?.call(resolved, estimatedTotal);
+        } on StorageFailure catch (e) {
+          if (e.code == 'sync_conflict_changed') {
+            skippedLocal.add(cursor);
+            continue;
+          }
+          rethrow;
+        }
+      }
+      changed?.call();
+      result = await synchronize(changed: changed);
+      if (!result.needsReview || passResolved == 0) {
+        if (!result.needsReview) onProgress?.call(resolved, resolved);
+        return (resolved: resolved, needsReview: result.needsReview);
+      }
+    }
+    return (resolved: resolved, needsReview: true);
+  }
 
   Future<void> resolveConflict(
     Map<String, Object?> reviewed,

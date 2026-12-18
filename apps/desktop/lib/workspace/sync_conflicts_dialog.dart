@@ -35,6 +35,7 @@ class _SyncConflictsState extends State<_SyncConflicts> {
   String? _operation;
   bool? _choice;
   String? _error;
+  int? _batchDone, _batchTotal;
   final _reading = <String, DocumentReadingController>{};
   @override
   void initState() {
@@ -56,8 +57,70 @@ class _SyncConflictsState extends State<_SyncConflicts> {
       _error = null;
       _operation = null;
       _choice = null;
+      _batchDone = null;
+      _batchTotal = null;
       _load = widget.sync.reviewConflicts();
     });
+  }
+
+  Future<void> _resolveAllServer(int total) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('全部以服务器内容为准？'),
+        content: Text(
+          '将把全部 $total 组待确认冲突（含服务器与本机）统一按服务器内容保存。被替换的本机版本仍会保留在历史记录中。',
+        ),
+        actions: [
+          DesktopButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          DesktopButton(
+            kind: DesktopButtonKind.primary,
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('确认全部以服务器为准'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+      _batchDone = 0;
+      _batchTotal = total;
+    });
+    try {
+      await widget.sync.resolveAllPreferServer(
+        onProgress: (done, count) {
+          if (mounted) {
+            setState(() {
+              _batchDone = done;
+              _batchTotal = count;
+            });
+          }
+        },
+      );
+      if (mounted) _reload();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _error = '批量处理未能全部完成，已处理的部分已保存，可重试或关闭后重新同步查看。';
+          _batchDone = null;
+          _batchTotal = null;
+          _operation = null;
+          _choice = null;
+          _load = widget.sync.reviewConflicts();
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
+    }
   }
 
   Future<void> _save(Map<String, Object?> conflict, bool choice) async {
@@ -253,6 +316,7 @@ class _SyncConflictsState extends State<_SyncConflicts> {
               final conflict = all.first;
               final items = conflict['items'] as List;
               final remote = conflict['remote'] == true;
+              final total = conflict['remaining'] as int? ?? all.length;
               final left = remote ? '服务器内容' : '本机内容';
               final right = remote ? '本机内容' : '服务器内容';
               final row = items[_item.clamp(0, items.length - 1)] as Map;
@@ -337,14 +401,27 @@ class _SyncConflictsState extends State<_SyncConflicts> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      Text('共 ${all.length} 组'),
+                      Text('共 $total 组'),
                       const Spacer(),
+                      if (_saving && _batchTotal != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: Text(
+                            '正在按服务器内容批量处理（${_batchDone ?? 0} / $_batchTotal）…',
+                          ),
+                        ),
                       if (_saving)
                         const SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
+                      const SizedBox(width: 12),
+                      DesktopButton(
+                        key: const ValueKey('conflicts-resolve-all-server'),
+                        onPressed: _saving ? null : () => _resolveAllServer(total),
+                        child: const Text('全部以服务器为准'),
+                      ),
                       const SizedBox(width: 12),
                       DesktopButton(
                         onPressed: _saving || _choice == true
