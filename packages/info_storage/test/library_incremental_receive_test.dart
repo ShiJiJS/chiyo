@@ -17,14 +17,22 @@ class _Device {
   final EncryptedInformationRepository repo;
   final InformationService service;
   final LibraryIncremental incremental;
-  static Future<_Device> open(String root, {TestKeyStore? existingKeys}) async {
+  static Future<_Device> open(
+    String root, {
+    TestKeyStore? existingKeys,
+    DateTime Function()? clock,
+  }) async {
     final keys = existingKeys ?? TestKeyStore();
-    final repo = await EncryptedInformationRepository.open(root, keys);
+    final repo = await EncryptedInformationRepository.open(
+      root,
+      keys,
+      clock: clock,
+    );
     return _Device(
       Directory(root),
       keys,
       repo,
-      InformationService(repository: repo),
+      InformationService(repository: repo, clock: clock),
     );
   }
 
@@ -53,10 +61,10 @@ class _Pair {
   final Directory root;
   final _Device a, b;
   final InformationItem initial;
-  static Future<_Pair> create() async {
+  static Future<_Pair> create({DateTime Function()? clock}) async {
     final root = await Directory.systemTemp.createTemp('sync-receive-');
-    final a = await _Device.open('${root.path}/a');
-    final b = await _Device.open('${root.path}/b');
+    final a = await _Device.open('${root.path}/a', clock: clock);
+    final b = await _Device.open('${root.path}/b', clock: clock);
     final initial = await a.service.owner.createInformation('共同的初始资料', '', [
       const FieldInput('正文', '', 'SYNTHETIC_BASE'),
     ]);
@@ -975,6 +983,81 @@ void main() {
         );
         expect(pair.a.repo.directories.single.id, dir.id);
         expect((await pair.a.incremental.status()).conflicts, 0);
+      } finally {
+        await pair.close();
+      }
+    },
+  );
+
+  test(
+    'purging an attachment whose digest is already cached in library_sync_blobs syncs cleanly',
+    () async {
+      var now = DateTime.utc(2026, 12, 1);
+      final pair = await _Pair.create(clock: () => now);
+      try {
+        final input = File('${pair.root.path}/dup.bin');
+        final bytes = [9, 8, 7, 6, 5];
+        await input.writeAsBytes(bytes);
+        final draft = await pair.a.service.owner.beginInformationFileDraft();
+        late final InformationItem item;
+        try {
+          final staged = await pair.a.service.owner.stageInformationFile(
+            draft,
+            input.path,
+          );
+          item = await pair.a.service.owner.commitInformationDraft(
+            draft,
+            'file-purge-blob-dup',
+            InformationDraftInput(
+              name: '重复摘要附件',
+              description: '',
+              fields: [InformationDraftField.stagedFile('文件', '', staged.id)],
+            ),
+          );
+        } finally {
+          await pair.a.service.owner.releaseInformationFileDraft(draft);
+        }
+        var cursor = 0;
+        for (final entry in await pair.a.after(cursor)) {
+          expect((await transfer(pair.a, pair.b, entry.batch)).conflict, false);
+          cursor = entry.cursor;
+        }
+        final ref = item.fields.single.attachment!;
+        final versions = await pair.a.repo.informationAttachmentVersions(
+          ref.attachmentId,
+        );
+        await pair.b.incremental.cacheAttachment(
+          versions.single,
+          Stream.value(bytes),
+        );
+        await pair.a.service.owner.deleteInformation(item.id, item.version);
+        now = now.add(const Duration(days: 31));
+        await pair.a.service.owner.purgeInformationAttachments();
+        final afterEntries = await pair.a.after(cursor);
+        expect(afterEntries, isNotEmpty);
+        for (final entry in afterEntries) {
+          expect((await transfer(pair.a, pair.b, entry.batch)).conflict, false);
+        }
+        final db = pair.b.inspect();
+        try {
+          final rows = db.select(
+            'SELECT body FROM information_attachment_versions WHERE attachment_id=? AND version=?',
+            [ref.attachmentId, ref.attachmentVersion],
+          );
+          expect(rows.single['body'], isNull);
+          final triggers = db.select(
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'sync_retain_attachment_%'",
+          );
+          expect(triggers, hasLength(2));
+          for (final row in triggers) {
+            expect(
+              row['sql'],
+              contains('NOT EXISTS(SELECT 1 FROM library_sync_blobs'),
+            );
+          }
+        } finally {
+          db.close();
+        }
       } finally {
         await pair.close();
       }

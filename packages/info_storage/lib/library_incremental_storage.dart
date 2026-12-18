@@ -92,6 +92,7 @@ final class LibraryIncremental {
                 baseline.digest) {
           throw const StorageFailure('sync_operation_conflict');
         }
+        await _ensureAttachmentRetentionTriggers();
         return;
       }
       final contents = initialContents ?? await replication.snapshotContents();
@@ -139,18 +140,42 @@ final class LibraryIncremental {
       );
       // Keep an original only when it is about to disappear from ordinary
       // immutable storage. This is encrypted disk staging, not an RAM prefetch.
-      for (final operation in ['UPDATE OF body', 'DELETE']) {
-        final suffix = operation.startsWith('UPDATE') ? 'purge' : 'delete';
-        final condition = operation.startsWith('UPDATE')
-            ? 'AND NEW.body IS NULL '
-            : '';
-        await _db.customStatement(
-          'CREATE TRIGGER IF NOT EXISTS sync_retain_attachment_$suffix BEFORE $operation ON information_attachment_versions '
-          'WHEN OLD.body IS NOT NULL $condition AND EXISTS(SELECT 1 FROM library_sync_projection WHERE singleton=1) '
-          "BEGIN INSERT OR IGNORE INTO library_sync_blobs(digest,byte_length,body) VALUES(json_extract(OLD.metadata,'\$.sha256'),OLD.byte_length,OLD.body); END",
-        );
-      }
+      await _ensureAttachmentRetentionTriggers();
     });
+  }
+
+  Future<void> _ensureAttachmentRetentionTriggers() async {
+    for (final operation in ['UPDATE OF body', 'DELETE']) {
+      final suffix = operation.startsWith('UPDATE') ? 'purge' : 'delete';
+      final triggerName = 'sync_retain_attachment_$suffix';
+      final condition = operation.startsWith('UPDATE')
+          ? 'AND NEW.body IS NULL '
+          : '';
+      final whenClause =
+          'OLD.body IS NOT NULL $condition'
+          'AND EXISTS(SELECT 1 FROM library_sync_projection WHERE singleton=1) '
+          "AND NOT EXISTS(SELECT 1 FROM library_sync_blobs WHERE digest=json_extract(OLD.metadata,'\$.sha256'))";
+      final createSql =
+          'CREATE TRIGGER IF NOT EXISTS $triggerName BEFORE $operation ON information_attachment_versions '
+          'WHEN $whenClause '
+          "BEGIN INSERT OR IGNORE INTO library_sync_blobs(digest,byte_length,body) VALUES(json_extract(OLD.metadata,'\$.sha256'),OLD.byte_length,OLD.body); END";
+      final existing = await _db
+          .customSelect(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='$triggerName'",
+          )
+          .get();
+      final existingSql = existing.isEmpty
+          ? null
+          : existing.single.readNullable<String>('sql');
+      if (existingSql != null &&
+          existingSql.contains('NOT EXISTS(SELECT 1 FROM library_sync_blobs')) {
+        continue;
+      }
+      if (existingSql != null) {
+        await _db.customStatement('DROP TRIGGER IF EXISTS $triggerName');
+      }
+      await _db.customStatement(createSql);
+    }
   }
 
   Future<int> _rawCursor() async =>

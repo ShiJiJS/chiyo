@@ -526,15 +526,31 @@ extension LibraryIncrementalReceive on LibraryIncremental {
     final body = version.available
         ? "COALESCE((SELECT body FROM information_attachment_versions WHERE body IS NOT NULL AND json_extract(metadata,'\$.sha256')=? LIMIT 1),(SELECT body FROM library_sync_blobs WHERE digest=?))"
         : 'NULL';
+    final metadataJson = jsonEncode(version.toPrivateJson());
+    final bodyArgs = [
+      if (version.available) ...[version.sha256, version.sha256],
+    ];
+    if (existing.isNotEmpty) {
+      await _db.customStatement(
+        'UPDATE information_attachment_versions SET metadata=?,byte_length=?,body=$body WHERE attachment_id=? AND version=?',
+        [
+          metadataJson,
+          version.byteLength,
+          ...bodyArgs,
+          ref.attachmentId,
+          ref.attachmentVersion,
+        ],
+      );
+      return;
+    }
     await _db.customStatement(
-      'INSERT INTO information_attachment_versions(attachment_id,version,metadata,byte_length,body) VALUES(?,?,?,?,$body) '
-      'ON CONFLICT(attachment_id,version) DO UPDATE SET metadata=excluded.metadata,byte_length=excluded.byte_length,body=excluded.body',
+      'INSERT INTO information_attachment_versions(attachment_id,version,metadata,byte_length,body) VALUES(?,?,?,?,$body)',
       [
         ref.attachmentId,
         ref.attachmentVersion,
-        jsonEncode(version.toPrivateJson()),
+        metadataJson,
         version.byteLength,
-        if (version.available) ...[version.sha256, version.sha256],
+        ...bodyArgs,
       ],
     );
   }
