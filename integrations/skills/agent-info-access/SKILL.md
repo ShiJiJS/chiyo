@@ -30,7 +30,7 @@ App 管理资料和审批，CLI 查询、提案和使用获准内容。模板格
 
 1. 选择实际动态模板，读取说明和完整例子。名称写真实对象；应用名用软件名，部署位置可区分名称，设备配置单独关联。描述写简短用途，结构字段写准确值，长正文按模板声明的 plain／markdown 格式填写。公开名称和说明不放密码或私人正文。
 2. 同一材料的前后修订保存版本，不同用途分别建资料。完整提取后没有独立用途的原件不再附存；确需保管的原件建文件类型资料并关联，复用同一原件，不加“保留原字段”等额外字段。已由其他 Skill 维护的操作流程不重复保存。
-3. 按 `templates examples TEMPLATE_ID` 返回的业务例子准备 JSON。新增包含 title、purpose、items，修改使用 update，删除指明 itemId、baseVersion 和可选 fieldId；不填写内部 command、聊天证明、Agent 别名或模板摘要。CLI 绑定当前聊天并取得实际模板版本。
+3. 按 `templates examples TEMPLATE_ID` 返回的业务例子准备 JSON。新增包含 title、purpose、items，修改使用 update，删除指明 itemId、baseVersion，以及可选 recordKind（`information` 或 `credential`，删除凭据时传 `credentials list` 的 version）和普通资料可选 fieldId；不填写内部 command、聊天证明、Agent 别名或模板摘要。CLI 绑定当前聊天并取得实际模板版本。
 4. 用 `proposals check --kind import|update|delete --input FILE --json` 预检，再用同来源和 `--check CHECK_ID` 提交。预检不入库、不创建申请、不上传原件。正文、附件或模板变化后重新预检；相对文件路径以 JSON 所在目录解析，stdin 以当前工作目录解析。已存在的私有值若来源里没有，先正常申请读取，不猜填或靠省略清空。
 5. 提案标题说明本次工作，例如“补齐 NAS 应用清单”；purpose 解释变化，不写过程日记。新增／修改的一份提案整体保存，多条也是一次操作，切换条目只是预览。全部必填内容、文件、密码及关联齐全后才一起入库；用户在提案里填密码不再单独审批自己的输入。
 6. 保存 proposalId 和 operationId，通过 `proposals show/list` 查原提案。待审批、等待关联、已入库分别报告；只有返回正式资料 ID、版本并核对类型、目录和必要关联后才报告完成。来源有用信息都有去向才算整理完成。

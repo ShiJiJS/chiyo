@@ -6,6 +6,7 @@ extension AgentDeletes on AgentAccess {
     String itemId,
     int baseVersion, {
     String? fieldId,
+    String? recordKind,
     String title = '',
     String agentName = '',
     String purpose = '',
@@ -26,7 +27,11 @@ extension AgentDeletes on AgentAccess {
     if (itemId.isEmpty ||
         itemId.length > 200 ||
         baseVersion < 1 ||
-        (fieldId != null && (fieldId.isEmpty || fieldId.length > 200))) {
+        (fieldId != null && (fieldId.isEmpty || fieldId.length > 200)) ||
+        (recordKind != null &&
+            recordKind != 'information' &&
+            recordKind != 'credential') ||
+        (recordKind == 'credential' && fieldId != null)) {
       throw const AccessFailure('invalid_proposal');
     }
     if (operationId != null &&
@@ -39,6 +44,7 @@ extension AgentDeletes on AgentAccess {
       itemId: itemId,
       baseVersion: baseVersion,
       fieldId: fieldId,
+      recordKind: recordKind,
       title: title,
       agentName: agentName,
       purpose: purpose,
@@ -89,6 +95,7 @@ extension AgentDeletes on AgentAccess {
       baseVersion: baseVersion,
       createdAt: _service._clock(),
       fieldId: fieldId,
+      recordKind: recordKind,
       operationId: operationId,
       submissionDigest: operationId == null ? null : digest,
     );
@@ -143,10 +150,67 @@ extension OwnerRecycle on OwnerAccess {
     return found.single;
   }
 
+  ({List<InformationItem> items, List<ManagedCredential> credentials})
+  _stripRelationsForRemoval({
+    Set<String> informationIds = const {},
+    Set<String> credentialIds = const {},
+    Set<String> excludeInformationIds = const {},
+    Set<String> excludeCredentialIds = const {},
+  }) {
+    final updatedItems = <InformationItem>[];
+    for (final item in information) {
+      if (excludeInformationIds.contains(item.id)) continue;
+      final layout = item.layout?.withoutRelations(
+        informationIds: informationIds,
+        credentialIds: credentialIds,
+      );
+      if (layout != null) {
+        updatedItems.add(
+          InformationItem(
+            item.id,
+            item.name,
+            item.description,
+            item.version,
+            item.fields,
+            directoryId: item.directoryId,
+            tagIds: item.tagIds,
+            layout: layout,
+            createdAt: item.createdAt,
+            modifiedAt: item.modifiedAt,
+          ),
+        );
+      }
+    }
+    final updatedCredentials = <ManagedCredential>[];
+    if (_service._repository is CredentialRepository) {
+      for (final c in credentials) {
+        if (excludeCredentialIds.contains(c.id)) continue;
+        final cleaned = c.withoutRelations(
+          informationIds: informationIds,
+          credentialIds: credentialIds,
+        );
+        if (cleaned != null) updatedCredentials.add(cleaned);
+      }
+    }
+    return (items: updatedItems, credentials: updatedCredentials);
+  }
+
+  ManagedCredential? _activeDeleteCredential(DeleteProposal proposal) {
+    if (proposal.recordKind == 'information' ||
+        proposal.fieldId != null ||
+        _service._repository is! CredentialRepository) {
+      return null;
+    }
+    return credentials.where((c) => c.id == proposal.itemId).firstOrNull;
+  }
+
   InformationItem previewDelete(String id) {
     final proposal = _deleteProposal(id);
     if (proposal.state != DeleteProposalState.pending) {
       throw const AccessFailure('proposal_changed');
+    }
+    if (proposal.recordKind == 'credential') {
+      throw const AccessFailure('proposal_conflict');
     }
     final found = information.where((i) => i.id == proposal.itemId);
     if (found.isEmpty ||
@@ -157,6 +221,98 @@ extension OwnerRecycle on OwnerAccess {
     }
     return found.single;
   }
+
+  ManagedCredential previewDeleteCredential(String id) {
+    final proposal = _deleteProposal(id);
+    if (proposal.state != DeleteProposalState.pending) {
+      throw const AccessFailure('proposal_changed');
+    }
+    final found = _activeDeleteCredential(proposal);
+    if (found == null || found.version != proposal.baseVersion) {
+      throw const AccessFailure('proposal_conflict');
+    }
+    return found;
+  }
+
+  Future<void> confirmDeleteProposal(String id, int proposalVersion) =>
+      _serialize(() async {
+        final proposal = _deleteProposal(id);
+        if (proposal.state == DeleteProposalState.confirmed) return;
+        if (proposal.state != DeleteProposalState.pending ||
+            proposal.version != proposalVersion) {
+          throw const AccessFailure('proposal_changed');
+        }
+        final isCredential =
+            proposal.recordKind == 'credential' ||
+            (proposal.recordKind == null &&
+                !information.any((i) => i.id == proposal.itemId) &&
+                _activeDeleteCredential(proposal) != null);
+        if (!isCredential) {
+          try {
+            previewDelete(id);
+            await _deleteInformation(
+              proposal.itemId,
+              proposal.baseVersion,
+              fieldId: proposal.fieldId,
+              proposal: proposal,
+            );
+          } on AccessFailure catch (error) {
+            if (error.status == 'proposal_conflict') {
+              await _service._repository.saveDeleteProposal(
+                proposal.finish(DeleteProposalState.conflicted),
+              );
+            }
+            rethrow;
+          }
+          return;
+        }
+        final ManagedCredential target;
+        try {
+          target = previewDeleteCredential(id);
+        } on AccessFailure catch (error) {
+          if (error.status == 'proposal_conflict') {
+            await _service._repository.saveDeleteProposal(
+              proposal.finish(DeleteProposalState.conflicted),
+            );
+          }
+          rethrow;
+        }
+        final now = _service._clock().toUtc();
+        final vault = _vault;
+        final next = credentialLifecycleSnapshot(
+          old: target,
+          materials: vault.credentialMaterials,
+          action: CredentialRecordAction.recycle,
+          now: now,
+          directoryIds: directories.map((d) => d.id).toSet(),
+          tagIds: tags.map((t) => t.id).toSet(),
+        );
+        final cleaned = _stripRelationsForRemoval(
+          credentialIds: {target.id},
+          excludeCredentialIds: {target.id},
+        );
+        final cleanedCredsById = {
+          for (final c in cleaned.credentials) c.id: c,
+        };
+        final nextCredentials = [
+          for (final value in vault.managedCredentials)
+            value.id == target.id
+                ? next.credential
+                : cleanedCredsById[value.id] ?? value,
+        ];
+        final entryId = 'credential_${target.id}_${next.credential.revision}';
+        await _service._repository.commitCredentialDeleteProposal(
+          credentials: nextCredentials,
+          materials: next.materials,
+          proposal: proposal.finish(
+            DeleteProposalState.confirmed,
+            entryId: entryId,
+            confirmedKind: 'credential',
+            confirmedVersion: next.credential.revision,
+          ),
+          updatedItems: cleaned.items,
+        );
+      });
 
   Future<RecycleEntry> confirmDelete(String id, int proposalVersion) =>
       _serialize(() async {
@@ -300,6 +456,15 @@ extension OwnerRecycle on OwnerAccess {
             modifiedAt: _service._clock(),
           );
     final entry = _recycle(before, after);
+    final cleaned = after == null
+        ? _stripRelationsForRemoval(
+            informationIds: {itemId},
+            excludeInformationIds: {itemId},
+          )
+        : (
+            items: const <InformationItem>[],
+            credentials: const <ManagedCredential>[],
+          );
     await _service._repository.commitRecycleChange(
       itemId: itemId,
       item: after,
@@ -313,10 +478,14 @@ extension OwnerRecycle on OwnerAccess {
               version: entry.version,
               entryId: entry.id,
             ),
+      updatedItems: cleaned.items,
+      updatedCredentials: cleaned.credentials,
       validate: validate,
       proposal: proposal?.finish(
         DeleteProposalState.confirmed,
         entryId: entry.id,
+        confirmedKind: 'information',
+        confirmedVersion: entry.version,
       ),
     );
     _invalidateRemoved(before, after);

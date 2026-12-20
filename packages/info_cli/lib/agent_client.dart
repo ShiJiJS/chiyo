@@ -579,6 +579,7 @@ class AgentClient {
           'baseVersion': input['baseVersion'],
           ..._submissionFields(input, proposal: true),
           if (input['fieldId'] != null) 'fieldId': input['fieldId'],
+          if (input['recordKind'] != null) 'recordKind': input['recordKind'],
           if (input.containsKey('operationId'))
             'operationId': input['operationId'],
         });

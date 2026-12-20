@@ -81,7 +81,7 @@ extension AgentProposalPrecheck on AgentAccess {
       'externalChatId',
       if (kind == 'import') 'items',
       if (kind == 'update') 'update',
-      if (kind == 'delete') ...['itemId', 'baseVersion', 'fieldId'],
+      if (kind == 'delete') ...['itemId', 'baseVersion', 'fieldId', 'recordKind'],
     };
     if (!{'import', 'update', 'delete'}.contains(kind) ||
         input.keys.any((k) => !bodyKeys.contains(k))) {
@@ -188,14 +188,19 @@ extension AgentProposalPrecheck on AgentAccess {
       default:
         final id = input['itemId'],
             version = input['baseVersion'],
-            field = input['fieldId'];
+            field = input['fieldId'],
+            recordKind = input['recordKind'];
         if (id is! String ||
             id.isEmpty ||
             id.length > 200 ||
             version is! int ||
             version < 1 ||
             field != null &&
-                (field is! String || field.isEmpty || field.length > 200)) {
+                (field is! String || field.isEmpty || field.length > 200) ||
+            recordKind != null &&
+                recordKind != 'information' &&
+                recordKind != 'credential' ||
+            recordKind == 'credential' && field != null) {
           throw const AccessFailure('invalid_proposal');
         }
         // Match submitDelete: existence, current version and field membership

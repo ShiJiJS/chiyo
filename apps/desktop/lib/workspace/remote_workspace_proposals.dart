@@ -139,6 +139,14 @@ class RemoteWorkspaceProposals
         'template_unavailable',
         'invalid_directory_name',
         'credential_material_required',
+        'proposal_reference_unavailable',
+        'invalid_proposal',
+        'invalid_reference',
+        'invalid_scope',
+        'attachment_capacity_exceeded',
+        'upload_unavailable',
+        'attachment_integrity_failed',
+        'not_found',
         'unsupported',
         'unauthorized',
         'server_changed',
@@ -153,6 +161,15 @@ class RemoteWorkspaceProposals
           'template_missing' ||
           'template_unavailable' => '模板已变化，请重新核对提案。',
           'invalid_directory_name' => '目录路径无效，请重新核对保存位置。',
+          'proposal_reference_unavailable' =>
+            '提案关联的目标资料或凭据已不可用，请编辑提案移除失效关联后再保存。',
+          'invalid_proposal' => '提案内容无效，请重新核对。',
+          'invalid_reference' => '关联目标无效，请编辑提案核对关联后再保存。',
+          'invalid_scope' => '原字段身份无法对应，请重新读取提案。',
+          'attachment_capacity_exceeded' => '文件存储空间不足，请整理空间后重试。',
+          'upload_unavailable' => '待审批原文已不可用，请重新提交文件并审批。',
+          'attachment_integrity_failed' => '文件原文核对失败，原资料没有改变，请重新核对来源。',
+          'not_found' => '这份提案或原资料已不可用。',
           _ => '提案未保存，请核对原操作或重新连接。',
         }, fieldErrors: e.fieldErrors);
       }

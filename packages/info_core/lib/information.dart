@@ -455,6 +455,15 @@ abstract interface class InformationRepository {
     required List<RecycleFact> facts,
     DeleteProposal? proposal,
     InformationLifecycleReceipt? lifecycleReceipt,
+    List<InformationItem> updatedItems = const [],
+    List<ManagedCredential> updatedCredentials = const [],
+    void Function()? validate,
+  });
+  Future<void> commitCredentialDeleteProposal({
+    required List<ManagedCredential> credentials,
+    required List<CredentialMaterial> materials,
+    required DeleteProposal proposal,
+    List<InformationItem> updatedItems = const [],
     void Function()? validate,
   });
 }
@@ -1089,6 +1098,8 @@ class MemoryInformationRepository
     required List<RecycleFact> facts,
     DeleteProposal? proposal,
     InformationLifecycleReceipt? lifecycleReceipt,
+    List<InformationItem> updatedItems = const [],
+    List<ManagedCredential> updatedCredentials = const [],
     void Function()? validate,
   }) async {
     validate?.call();
@@ -1127,6 +1138,17 @@ class MemoryInformationRepository
     } else {
       _items[itemId] = item;
     }
+    for (final updated in updatedItems) {
+      _items[updated.id] = updated;
+    }
+    if (updatedCredentials.isNotEmpty) {
+      final byId = {for (final c in updatedCredentials) c.id: c};
+      for (var i = 0; i < _credentials.length; i++) {
+        if (byId[_credentials[i].id] case final replacement?) {
+          _credentials[i] = replacement;
+        }
+      }
+    }
     if (previous != null) _revisions.add(previous);
     for (final entry in entries) {
       _recycle[entry.id] = entry;
@@ -1144,6 +1166,27 @@ class MemoryInformationRepository
               DateTime.now())
           .toUtc(),
     );
+  }
+
+  @override
+  Future<void> commitCredentialDeleteProposal({
+    required List<ManagedCredential> credentials,
+    required List<CredentialMaterial> materials,
+    required DeleteProposal proposal,
+    List<InformationItem> updatedItems = const [],
+    void Function()? validate,
+  }) async {
+    validate?.call();
+    _credentials
+      ..clear()
+      ..addAll(credentials);
+    _materials
+      ..clear()
+      ..addAll(materials);
+    for (final updated in updatedItems) {
+      _items[updated.id] = updated;
+    }
+    _deletes[proposal.id] = proposal;
   }
 
   final _directories = <String, InformationDirectory>{};

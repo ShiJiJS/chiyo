@@ -66,7 +66,7 @@ extension _ChiyoProposals on ChiyoCli {
       'purpose',
       if (kind == 'import') 'items',
       if (kind == 'update') 'update',
-      if (kind == 'delete') ...['itemId', 'baseVersion', 'fieldId'],
+      if (kind == 'delete') ...['itemId', 'baseVersion', 'fieldId', 'recordKind'],
     };
     if (raw.keys.any((k) => !allowed.contains(k)) ||
         [

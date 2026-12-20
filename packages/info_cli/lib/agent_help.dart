@@ -25,7 +25,8 @@ Map<String, dynamic> agentCommandHelp() => {
     'import-submit':
         '提供 title、purpose、operationId、items。items 来自当前 template-read。',
     'update-submit': '提供 title、purpose、operationId、update，修改已保存资料。',
-    'delete-submit': '提供 title、purpose、itemId、baseVersion，提交删除提案，用户确认后才移到回收站。',
+    'delete-submit':
+        '提供 title、purpose、itemId、baseVersion（可选 recordKind: information|credential、普通资料可选 fieldId），提交删除提案，用户确认后移入回收站并自动解除关联。',
     'organize-request': '提供 title、purpose、itemIds，申请限定范围的整理。',
     'import-revise/update-revise': '修改原待审内容；保留原提案的主题与来源，重新核对并审批。',
   },

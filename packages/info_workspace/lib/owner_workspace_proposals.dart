@@ -181,6 +181,10 @@ class OwnerWorkspaceProposals
             '目录路径无效。请使用最多8层的名称，层级用 / 分隔；不能包含空层级、反斜线、. 或 ..。原提案未入库。',
           'upload_unavailable' => '待审批原文已不可用，请重新提交文件并审批。',
           'attachment_integrity_failed' => '文件原文核对失败，原资料没有改变，请重新核对来源。',
+          'proposal_reference_unavailable' =>
+            '提案关联的目标资料或凭据已不可用，请编辑提案移除失效关联后再保存。',
+          'invalid_proposal' => '提案内容无效，请核对后重试。',
+          'invalid_reference' => '关联目标无效，请编辑提案核对关联后再保存。',
           'proposal_changed' ||
           'proposal_conflict' ||
           'organization_conflict' => '提案或原资料已变化，请重新核对；尚未应用这份决定。',
@@ -205,6 +209,21 @@ class OwnerWorkspaceProposals
       WorkspaceRecordRef(WorkspaceRecordKind.information, id);
   core.InformationItem? _current(String id) =>
       owner.information.where((i) => i.id == id).firstOrNull;
+  core.ManagedCredential? _currentCredential(String id) {
+    try {
+      return owner.credentials.where((c) => c.id == id).firstOrNull;
+    } on core.AccessFailure {
+      return null;
+    }
+  }
+
+  core.ManagedCredential? _recycledCredential(String id) {
+    try {
+      return owner.recycledCredentials.where((c) => c.id == id).firstOrNull;
+    } on core.AccessFailure {
+      return null;
+    }
+  }
   String _pendingId(String proposalId, String key) =>
       'pending:$proposalId:$key';
   core.InformationLayout? _pendingLayout(
@@ -303,7 +322,7 @@ class OwnerWorkspaceProposals
               core.ProposalKind.modification =>
                 '修改${e.itemIds.map((id) => _current(id)?.name ?? '原资料').join('、')}',
               core.ProposalKind.deletion =>
-                '删除${e.itemIds.map((id) => _current(id)?.name ?? '原资料').join('、')}',
+                '删除${e.itemIds.map((id) => _current(id)?.name ?? _currentCredential(id)?.name ?? _recycledCredential(id)?.name ?? '原资料').join('、')}',
               core.ProposalKind.organization => '${e.count}项资料整理结果',
             },
       kind: WorkspaceProposalKind.values.byName(e.kind.name),
@@ -888,50 +907,88 @@ class OwnerWorkspaceProposals
       }
     } else if (entry.kind == core.ProposalKind.deletion) {
       final p = owner.deleteProposals.singleWhere((p) => p.id == id);
-      currentTarget = _ref(p.itemId);
+      final isCredential =
+          p.confirmedKind == 'credential' ||
+          p.recordKind == 'credential' ||
+          (p.recordKind == null &&
+              _current(p.itemId) == null &&
+              (_currentCredential(p.itemId) != null ||
+                  _recycledCredential(p.itemId) != null));
+      currentTarget = isCredential
+          ? WorkspaceRecordRef(WorkspaceRecordKind.credential, p.itemId)
+          : _ref(p.itemId);
       if (p.state == core.DeleteProposalState.pending &&
           entry.status != core.ProposalStatus.conflicted) {
-        final before = owner.previewDelete(id),
-            d = _codec.decode(before, tagNames: _tags);
-        final removed = p.fieldId == null
-            ? before.fields
-            : before.fields.where((f) => f.id == p.fieldId);
-        items.add(
-          WorkspaceProposalItem(
-            id: p.itemId,
-            proposed: d,
-            before: d,
-            beforeState: WorkspaceProposalBeforeState.available,
-            changes: [
-              for (final f in removed)
-                (() {
-                  final slot = _slot(d, f.id);
-                  return WorkspaceProposalFieldChange(
-                    intent: WorkspaceProposalFieldIntent.remove,
-                    key: slot.key,
-                    entryId: slot.entry,
-                    leaf: slot.leaf,
-                    fieldId: f.id,
-                    label: f.name,
-                    before: f.kind == core.FieldKind.file
-                        ? '普通附件（内容不在提案中展开）'
-                        : f.value,
-                    beforeAvailable: true,
-                  );
-                })(),
-            ],
-          ),
-        );
+        if (isCredential) {
+          final cred = owner.previewDeleteCredential(id);
+          final preview = _credentialPreview(cred);
+          items.add(
+            WorkspaceProposalItem(
+              id: cred.id,
+              proposed: preview.proposed,
+              credential: preview.credential,
+            ),
+          );
+        } else {
+          final before = owner.previewDelete(id),
+              d = _codec.decode(before, tagNames: _tags);
+          final removed = p.fieldId == null
+              ? before.fields
+              : before.fields.where((f) => f.id == p.fieldId);
+          items.add(
+            WorkspaceProposalItem(
+              id: p.itemId,
+              proposed: d,
+              before: d,
+              beforeState: WorkspaceProposalBeforeState.available,
+              changes: [
+                for (final f in removed)
+                  (() {
+                    final slot = _slot(d, f.id);
+                    return WorkspaceProposalFieldChange(
+                      intent: WorkspaceProposalFieldIntent.remove,
+                      key: slot.key,
+                      entryId: slot.entry,
+                      leaf: slot.leaf,
+                      fieldId: f.id,
+                      label: f.name,
+                      before: f.kind == core.FieldKind.file
+                          ? '普通附件（内容不在提案中展开）'
+                          : f.value,
+                      beforeAvailable: true,
+                    );
+                  })(),
+              ],
+            ),
+          );
+        }
       } else if (p.state == core.DeleteProposalState.confirmed) {
-        targets.add(
-          WorkspaceProposalTarget(
-            record: _ref(p.itemId),
-            name: _retained(p.itemId, p.baseVersion)?.name ?? '已删除资料',
-            version: p.baseVersion,
-            exists: _current(p.itemId) != null,
-            snapshotAvailable: _retained(p.itemId, p.baseVersion) != null,
-          ),
-        );
+        if (isCredential) {
+          final active = _currentCredential(p.itemId);
+          final recycled = _recycledCredential(p.itemId);
+          targets.add(
+            WorkspaceProposalTarget(
+              record: WorkspaceRecordRef(
+                WorkspaceRecordKind.credential,
+                p.itemId,
+              ),
+              name: active?.name ?? recycled?.name ?? '已删除凭据',
+              version: p.confirmedVersion ?? p.baseVersion,
+              exists: active != null,
+              snapshotAvailable: false,
+            ),
+          );
+        } else {
+          targets.add(
+            WorkspaceProposalTarget(
+              record: _ref(p.itemId),
+              name: _retained(p.itemId, p.baseVersion)?.name ?? '已删除资料',
+              version: p.baseVersion,
+              exists: _current(p.itemId) != null,
+              snapshotAvailable: _retained(p.itemId, p.baseVersion) != null,
+            ),
+          );
+        }
       }
     } else {
       final t = owner.organizationTasks.singleWhere((t) => t.id == id);
@@ -973,8 +1030,11 @@ class OwnerWorkspaceProposals
       targets: targets,
       notice: notice,
       currentTargetRef: currentTarget,
-      currentAvailable:
-          currentTarget != null && _current(currentTarget.id) != null,
+      currentAvailable: currentTarget == null
+          ? false
+          : currentTarget.kind == WorkspaceRecordKind.credential
+          ? _currentCredential(currentTarget.id) != null
+          : _current(currentTarget.id) != null,
       organization: organization,
       directoryFingerprint: summary.pending
           ? sha256
@@ -1404,7 +1464,7 @@ class OwnerWorkspaceProposals
             if (c.action == WorkspaceProposalAction.reject) {
               await owner.rejectDelete(c.proposalId, c.version);
             } else {
-              await owner.confirmDelete(c.proposalId, c.version);
+              await owner.confirmDeleteProposal(c.proposalId, c.version);
             }
           case WorkspaceProposalKind.organization:
             if (c.action == WorkspaceProposalAction.reject) {
@@ -1804,6 +1864,13 @@ class OwnerWorkspaceProposals
     final d = _detail(id), ref = d.currentTargetRef;
     if (ref == null || !d.currentAvailable) {
       throw const WorkspaceFailure('not_found', '当前原资料不可用。');
+    }
+    if (ref.kind == WorkspaceRecordKind.credential) {
+      final cred = _currentCredential(ref.id);
+      if (cred == null) {
+        throw const WorkspaceFailure('not_found', '当前原凭据不可用。');
+      }
+      return _credentialPreview(cred).proposed;
     }
     return library().readDetail(ref);
   });

@@ -1467,7 +1467,8 @@ class AgentProtocol {
   Future<Map<String, Object?>> _submitDelete(Map<String, dynamic> body) async {
     final version = body['baseVersion'];
     if (version is! int ||
-        (body['fieldId'] != null && body['fieldId'] is! String)) {
+        (body['fieldId'] != null && body['fieldId'] is! String) ||
+        (body['recordKind'] != null && body['recordKind'] is! String)) {
       throw const AccessFailure('invalid_request');
     }
     final session = _text(body, 'sessionSecret');
@@ -1476,6 +1477,7 @@ class AgentProtocol {
       _text(body, 'itemId'),
       version,
       fieldId: body['fieldId'] == null ? null : _text(body, 'fieldId'),
+      recordKind: body['recordKind'] == null ? null : _text(body, 'recordKind'),
       title: _optionalMetadata(body, 'title'),
       agentName: _optionalMetadata(body, 'agentName'),
       purpose: _optionalMetadata(body, 'purpose'),

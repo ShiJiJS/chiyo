@@ -2170,7 +2170,8 @@ class EncryptedInformationRepository
             ? [
                 OwnerProposalTarget(
                   proposal.itemId,
-                  proposal.baseVersion + 1,
+                  proposal.confirmedVersion ?? (proposal.baseVersion + 1),
+                  kind: proposal.confirmedKind ?? 'information',
                   recycleId: proposal.entryId,
                 ),
               ]
@@ -2226,6 +2227,8 @@ class EncryptedInformationRepository
     required List<RecycleFact> facts,
     DeleteProposal? proposal,
     InformationLifecycleReceipt? lifecycleReceipt,
+    List<InformationItem> updatedItems = const [],
+    List<ManagedCredential> updatedCredentials = const [],
     void Function()? validate,
   }) async {
     if (_closed) throw const StorageFailure('library_closed');
@@ -2254,6 +2257,23 @@ class EncryptedInformationRepository
             [itemId],
           );
         }
+        for (final updated in updatedItems) {
+          await _db.customStatement(
+            'UPDATE information_items SET layout_json=? WHERE id=?',
+            [
+              updated.layout == null
+                  ? null
+                  : jsonEncode(updated.layout!.toJson()),
+              updated.id,
+            ],
+          );
+        }
+        for (final c in updatedCredentials) {
+          await _db.customStatement(
+            'UPDATE managed_credentials SET payload=? WHERE id=?',
+            [jsonEncode(c.toJson()), c.id],
+          );
+        }
         if (previous != null) await _writeRevision(previous);
         await _writeRecycle(entries, facts);
         if (proposal != null) await _writeDelete(proposal);
@@ -2275,6 +2295,17 @@ class EncryptedInformationRepository
       } else {
         _items[itemId] = item;
       }
+      for (final updated in updatedItems) {
+        _items[updated.id] = updated;
+      }
+      if (updatedCredentials.isNotEmpty) {
+        final byId = {for (final c in updatedCredentials) c.id: c};
+        for (var i = 0; i < _credentials.length; i++) {
+          if (byId[_credentials[i].id] case final replacement?) {
+            _credentials[i] = replacement;
+          }
+        }
+      }
       if (previous != null) _revisions.add(previous);
       for (final entry in entries) {
         _recycle[entry.id] = entry;
@@ -2286,6 +2317,48 @@ class EncryptedInformationRepository
       // explicit version/generation checks expose those conflicts to the UI.
       if (error is AccessFailure &&
           (lifecycleReceipt != null || validate != null)) {
+        rethrow;
+      }
+      throw const StorageFailure('save_failed');
+    }
+  }
+
+  @override
+  Future<void> commitCredentialDeleteProposal({
+    required List<ManagedCredential> credentials,
+    required List<CredentialMaterial> materials,
+    required DeleteProposal proposal,
+    List<InformationItem> updatedItems = const [],
+    void Function()? validate,
+  }) async {
+    if (_closed) throw const StorageFailure('library_closed');
+    try {
+      await _db.transaction(() async {
+        validate?.call();
+        _validateVault(credentials, materials);
+        await _writeCredentialSnapshot(credentials, materials);
+        for (final updated in updatedItems) {
+          await _db.customStatement(
+            'UPDATE information_items SET layout_json=? WHERE id=?',
+            [
+              updated.layout == null
+                  ? null
+                  : jsonEncode(updated.layout!.toJson()),
+              updated.id,
+            ],
+          );
+        }
+        await _writeDelete(proposal);
+        validate?.call();
+        pendingOwnerProposalOperation?.validate();
+      });
+      _publishCredentialSnapshot(credentials, materials);
+      for (final updated in updatedItems) {
+        _items[updated.id] = updated;
+      }
+      _deletes[proposal.id] = proposal;
+    } catch (error) {
+      if (error is AccessFailure && validate != null) {
         rethrow;
       }
       throw const StorageFailure('save_failed');

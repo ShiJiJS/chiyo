@@ -72,6 +72,36 @@ final class InformationLayout {
     return withFieldIds(bindings);
   }
 
+  InformationLayout? withoutRelations({
+    Set<String> informationIds = const {},
+    Set<String> credentialIds = const {},
+  }) {
+    if (informationIds.isEmpty && credentialIds.isEmpty) return null;
+    var changed = false;
+    final next = <String, List<InformationRelationRef>>{};
+    for (final e in relations.entries) {
+      final kept = <InformationRelationRef>[];
+      for (final ref in e.value) {
+        final remove = ref.kind == 'information'
+            ? informationIds.contains(ref.id)
+            : credentialIds.contains(ref.id);
+        if (remove) {
+          changed = true;
+        } else {
+          kept.add(ref);
+        }
+      }
+      next[e.key] = kept;
+    }
+    if (!changed) return null;
+    return InformationLayout(
+      typeId: typeId,
+      snapshot: snapshot,
+      fieldIds: fieldIds,
+      relations: next,
+    );
+  }
+
   Map<String, Object?> toJson() => {
     'version': 1,
     'typeId': typeId,

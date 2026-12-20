@@ -20,6 +20,9 @@ class DeleteProposal {
     required this.baseVersion,
     required this.createdAt,
     this.fieldId,
+    this.recordKind,
+    this.confirmedKind,
+    this.confirmedVersion,
     this.state = DeleteProposalState.pending,
     this.version = 1,
     this.entryId,
@@ -31,9 +34,10 @@ class DeleteProposal {
     this.submissionDigest,
   });
   final String id, sessionBinding, chatLabel, itemId;
-  final String? fieldId, entryId;
+  final String? fieldId, entryId, recordKind, confirmedKind;
   final String? operationId, submissionDigest;
   final int baseVersion, version;
+  final int? confirmedVersion;
   final String title, agentName, purpose, externalChatId;
   final DateTime createdAt;
   final DeleteProposalState state;
@@ -41,6 +45,7 @@ class DeleteProposal {
     required String itemId,
     required int baseVersion,
     String? fieldId,
+    String? recordKind,
     String title = '',
     String agentName = '',
     String purpose = '',
@@ -56,45 +61,62 @@ class DeleteProposal {
             agentName.trim(),
             purpose.trim(),
             externalChatId.trim(),
+            ?recordKind,
           ]),
         ),
       )
       .toString();
   bool get hasValidSubmissionIdentity =>
-      operationId == null && submissionDigest == null ||
-      operationId != null &&
-          RegExp(
-            r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$',
-          ).hasMatch(operationId!) &&
-          submissionDigest ==
-              digestFor(
-                itemId: itemId,
-                baseVersion: baseVersion,
-                fieldId: fieldId,
-                title: title,
-                agentName: agentName,
-                purpose: purpose,
-                externalChatId: externalChatId,
-              );
-  DeleteProposal finish(DeleteProposalState state, {String? entryId}) =>
-      DeleteProposal(
-        id: id,
-        sessionBinding: sessionBinding,
-        chatLabel: chatLabel,
-        title: title,
-        agentName: agentName,
-        purpose: purpose,
-        externalChatId: externalChatId,
-        operationId: operationId,
-        submissionDigest: submissionDigest,
-        itemId: itemId,
-        baseVersion: baseVersion,
-        createdAt: createdAt,
-        fieldId: fieldId,
-        state: state,
-        version: version + 1,
-        entryId: entryId,
-      );
+      (recordKind == null ||
+          recordKind == 'information' ||
+          recordKind == 'credential') &&
+      (recordKind != 'credential' || fieldId == null) &&
+      (confirmedKind == null ||
+          confirmedKind == 'information' ||
+          confirmedKind == 'credential') &&
+      (confirmedVersion == null || confirmedVersion! >= 1) &&
+      (operationId == null && submissionDigest == null ||
+          operationId != null &&
+              RegExp(
+                r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$',
+              ).hasMatch(operationId!) &&
+              submissionDigest ==
+                  digestFor(
+                    itemId: itemId,
+                    baseVersion: baseVersion,
+                    fieldId: fieldId,
+                    recordKind: recordKind,
+                    title: title,
+                    agentName: agentName,
+                    purpose: purpose,
+                    externalChatId: externalChatId,
+                  ));
+  DeleteProposal finish(
+    DeleteProposalState state, {
+    String? entryId,
+    String? confirmedKind,
+    int? confirmedVersion,
+  }) => DeleteProposal(
+    id: id,
+    sessionBinding: sessionBinding,
+    chatLabel: chatLabel,
+    title: title,
+    agentName: agentName,
+    purpose: purpose,
+    externalChatId: externalChatId,
+    operationId: operationId,
+    submissionDigest: submissionDigest,
+    itemId: itemId,
+    baseVersion: baseVersion,
+    createdAt: createdAt,
+    fieldId: fieldId,
+    recordKind: recordKind,
+    confirmedKind: confirmedKind ?? this.confirmedKind,
+    confirmedVersion: confirmedVersion ?? this.confirmedVersion,
+    state: state,
+    version: version + 1,
+    entryId: entryId,
+  );
   Map<String, Object?> toJson() => {
     'id': id,
     'sessionBinding': sessionBinding,
@@ -111,12 +133,18 @@ class DeleteProposal {
     'baseVersion': baseVersion,
     'createdAt': createdAt.toUtc().toIso8601String(),
     'fieldId': fieldId,
+    if (recordKind != null) 'recordKind': recordKind,
+    if (confirmedKind != null) 'confirmedKind': confirmedKind,
+    if (confirmedVersion != null) 'confirmedVersion': confirmedVersion,
     'state': state.name,
     'version': version,
     'entryId': entryId,
   };
   factory DeleteProposal.fromJson(Map<String, dynamic> j) {
     final operation = j['operationId'], digest = j['submissionDigest'];
+    final recordKind = j['recordKind'];
+    final confirmedKind = j['confirmedKind'];
+    final confirmedVersion = j['confirmedVersion'];
     if ((operation == null) != (digest == null) ||
         operation != null &&
             (operation is! String ||
@@ -124,7 +152,15 @@ class DeleteProposal {
                   r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$',
                 ).hasMatch(operation) ||
                 digest is! String ||
-                !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest))) {
+                !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) ||
+        recordKind != null &&
+            recordKind != 'information' &&
+            recordKind != 'credential' ||
+        confirmedKind != null &&
+            confirmedKind != 'information' &&
+            confirmedKind != 'credential' ||
+        confirmedVersion != null &&
+            (confirmedVersion is! int || confirmedVersion < 1)) {
       throw const FormatException('Invalid delete submission');
     }
     final result = DeleteProposal(
@@ -141,6 +177,9 @@ class DeleteProposal {
       baseVersion: j['baseVersion'] as int,
       createdAt: DateTime.parse(j['createdAt'] as String),
       fieldId: j['fieldId'] as String?,
+      recordKind: recordKind as String?,
+      confirmedKind: confirmedKind as String?,
+      confirmedVersion: confirmedVersion as int?,
       state: DeleteProposalState.values.byName(j['state'] as String),
       version: j['version'] as int,
       entryId: j['entryId'] as String?,

@@ -608,7 +608,10 @@ class WorkspaceProposalExpectation {
         r.records.any(
           (x) =>
               x.version < 1 ||
-              kind != WorkspaceProposalKind.addition &&
+              !{
+                WorkspaceProposalKind.addition,
+                WorkspaceProposalKind.deletion,
+              }.contains(kind) &&
                   x.ref.kind != WorkspaceRecordKind.information,
         ) ||
         kind == WorkspaceProposalKind.deletion &&

@@ -112,12 +112,19 @@ extension OwnerProposals on OwnerAccess {
     }
 
     bool deleteConflict(DeleteProposal proposal) {
-      if (conflict(proposal.itemId, proposal.baseVersion)) return true;
-      return proposal.fieldId != null &&
-          !information
-              .firstWhere((item) => item.id == proposal.itemId)
-              .fields
-              .any((field) => field.id == proposal.fieldId);
+      if (proposal.recordKind != 'credential' &&
+          !conflict(proposal.itemId, proposal.baseVersion)) {
+        return proposal.fieldId != null &&
+            !information
+                .firstWhere((item) => item.id == proposal.itemId)
+                .fields
+                .any((field) => field.id == proposal.fieldId);
+      }
+      final credential = _activeDeleteCredential(proposal);
+      if (credential != null) {
+        return credential.version != proposal.baseVersion;
+      }
+      return true;
     }
 
     final entries = <ProposalEntry>[
@@ -264,6 +271,11 @@ extension OwnerProposals on OwnerAccess {
                       (item) => entry.itemIds.contains(item.id),
                     ))
                       item.name,
+                    if (_service._repository is CredentialRepository)
+                      for (final c in credentials.where(
+                        (c) => entry.itemIds.contains(c.id),
+                      ))
+                        c.name,
                     if (entry.kind == ProposalKind.addition)
                       for (final p in importProposals.where(
                         (p) => p.id == entry.id,

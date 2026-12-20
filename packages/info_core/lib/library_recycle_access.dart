@@ -112,6 +112,22 @@ extension OwnerLibraryRecycleOperations on OwnerAccess {
         credentialRevisions[record.id] = next.credential.revision;
       }
     }
+    final removedInfoIds = informationEntries.keys.toSet();
+    final removedCredIds = credentialRevisions.keys.toSet();
+    final cleaned = _stripRelationsForRemoval(
+      informationIds: removedInfoIds,
+      credentialIds: removedCredIds,
+      excludeInformationIds: removedInfoIds,
+      excludeCredentialIds: removedCredIds,
+    );
+    final cleanedCredsById = {
+      for (final c in cleaned.credentials) c.id: c,
+    };
+    for (var i = 0; i < credentials.length; i++) {
+      if (cleanedCredsById[credentials[i].id] case final replacement?) {
+        credentials[i] = replacement;
+      }
+    }
     final removedDirs = preview.directories.map((d) => d.id).toSet();
     final batch = LibraryRecycleBatch(
       id: _service._secret(),
@@ -138,7 +154,7 @@ extension OwnerLibraryRecycleOperations on OwnerAccess {
         order: libraryOrderSupported ? _captureLibraryOrder() : null,
         directories: directories.where((d) => !removedDirs.contains(d.id)),
         removedInformationIds: informationEntries.keys,
-        items: const [],
+        items: cleaned.items,
         previous: previous,
         entries: entries,
         facts: facts,

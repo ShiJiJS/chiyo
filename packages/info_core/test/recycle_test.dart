@@ -253,6 +253,8 @@ class FailedRecycleRepository extends MemoryInformationRepository {
     required List<RecycleFact> facts,
     DeleteProposal? proposal,
     InformationLifecycleReceipt? lifecycleReceipt,
+    List<InformationItem> updatedItems = const [],
+    List<ManagedCredential> updatedCredentials = const [],
     void Function()? validate,
   }) async => throw StateError('external store unavailable');
 }

@@ -71,12 +71,26 @@ extension _CredentialRecordStorage on EncryptedInformationRepository {
         await _validateCredentialRecordChange(change, before, materials);
         _validateVault(change.credentials, change.materials);
         await _writeCredentialSnapshot(change.credentials, change.materials);
+        for (final updated in change.updatedItems) {
+          await _db.customStatement(
+            'UPDATE information_items SET layout_json=? WHERE id=?',
+            [
+              updated.layout == null
+                  ? null
+                  : jsonEncode(updated.layout!.toJson()),
+              updated.id,
+            ],
+          );
+        }
         await _db.customStatement(
           'INSERT INTO information_record_operations(operation_id,payload) VALUES(?,?)',
           [receipt.operationId, jsonEncode(receipt.toJson())],
         );
       }, validate: change.validate);
       _publishCredentialSnapshot(change.credentials, change.materials);
+      for (final updated in change.updatedItems) {
+        _items[updated.id] = updated;
+      }
     } on AccessFailure {
       rethrow;
     } on Object {
@@ -116,14 +130,23 @@ extension _CredentialRecordStorage on EncryptedInformationRepository {
                 .map((r) => r.read<String>('id'))
                 .toSet(),
       );
+      final expectedCredentials = [
+        for (final c in before)
+          c.id == old.id
+              ? expected.credential
+              : r.action == CredentialRecordAction.recycle
+              ? (c.withoutRelations(credentialIds: {old.id}) ?? c)
+              : c,
+      ];
+      if (r.action != CredentialRecordAction.recycle &&
+          change.updatedItems.isNotEmpty) {
+        throw const StorageFailure('invalid_credential_change');
+      }
       if (current.revision != r.revision ||
           current.version != r.materialVersion ||
           current.useGeneration != r.useGeneration ||
           credentialVaultDigest(change.credentials, change.materials) !=
-              credentialVaultDigest([
-                for (final c in before)
-                  c.id == old.id ? expected.credential : c,
-              ], expected.materials)) {
+              credentialVaultDigest(expectedCredentials, expected.materials)) {
         throw const StorageFailure('invalid_credential_change');
       }
       return;

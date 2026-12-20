@@ -313,7 +313,8 @@ class _ProposalsPageState extends State<ProposalsPage> {
   }) async {
     final d = m.detail;
     if (m.frozen || d == null) return;
-    final ref = target?.record ?? item?.before?.record.ref,
+    final ref =
+            target?.record ?? item?.before?.record.ref ?? item?.proposed.record.ref,
         review = item == null ? null : m.draft?.items[item.id];
     if (ref == null || item != null && review == null) return;
     widget.onModalChanged?.call(true);
@@ -659,7 +660,36 @@ class _ProposalsPageState extends State<ProposalsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (item.before == null)
+          if (d.summary.wholeDeletion && item.before == null) ...[
+            Text(
+              item.proposed.record.ref.kind == WorkspaceRecordKind.credential
+                  ? '删除整条凭据'
+                  : '删除整条资料',
+              style: libraryText(context, 22, weight: FontWeight.w700),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              item.proposed.record.ref.kind == WorkspaceRecordKind.credential
+                  ? '“${item.proposed.record.name}”将移入回收站并保留30天。所有关联将自动解除，相关旧授权将失效，恢复凭据后需手动重新启用。'
+                  : '“${item.proposed.record.name}”将移入回收站并保留30天。所有关联将自动解除，相关旧授权将失效，恢复资料不会恢复旧授权。',
+              style: libraryText(context, 14, color: c.muted, height: 1.9),
+            ),
+            ProposalItemReading(
+              item: item,
+              review: review,
+              catalog: directoryCatalog,
+              relations: m.source.relations(
+                d.summary.id,
+                item.id,
+                d.summary.version,
+              ),
+              onRecord: _previewRelated,
+              enabled: !m.frozen,
+              originalsEnabled: !m.needsNewReview,
+              readingState: m.readingState(item.id),
+              readStoredFile: _storedReader(d, review: review),
+            ),
+          ] else if (item.before == null)
             ProposalItemReading(
               passwordInput: item.credential?.source != 'owner'
                   ? null
@@ -723,12 +753,16 @@ class _ProposalsPageState extends State<ProposalsPage> {
             )
           else if (d.summary.wholeDeletion) ...[
             Text(
-              '删除整条资料',
+              item.before!.record.ref.kind == WorkspaceRecordKind.credential
+                  ? '删除整条凭据'
+                  : '删除整条资料',
               style: libraryText(context, 22, weight: FontWeight.w700),
             ),
             const SizedBox(height: 12),
             Text(
-              '“${item.before!.record.name}”将移入回收站并保留30天。相关旧授权将失效，恢复资料不会恢复旧授权。',
+              item.before!.record.ref.kind == WorkspaceRecordKind.credential
+                  ? '“${item.before!.record.name}”将移入回收站并保留30天。所有关联将自动解除，相关旧授权将失效，恢复凭据后需手动重新启用。'
+                  : '“${item.before!.record.name}”将移入回收站并保留30天。所有关联将自动解除，相关旧授权将失效，恢复资料不会恢复旧授权。',
               style: libraryText(context, 14, color: c.muted, height: 1.9),
             ),
             if (item.beforeState == WorkspaceProposalBeforeState.available)
@@ -736,6 +770,7 @@ class _ProposalsPageState extends State<ProposalsPage> {
                 item: WorkspaceProposalItem(
                   id: item.id,
                   proposed: item.before!,
+                  credential: item.credential,
                 ),
                 review: WorkspaceProposalItemReview.fromItem(
                   WorkspaceProposalItem(id: item.id, proposed: item.before!),

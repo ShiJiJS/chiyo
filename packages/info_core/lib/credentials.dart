@@ -209,6 +209,51 @@ class ManagedCredential {
       relations: groups,
     );
   }
+
+  ManagedCredential? withoutRelations({
+    Set<String> informationIds = const {},
+    Set<String> credentialIds = const {},
+  }) {
+    if (deletedAt != null ||
+        (informationIds.isEmpty && credentialIds.isEmpty)) {
+      return null;
+    }
+    final nextLinks = linkedItemIds
+        .where((id) => !informationIds.contains(id))
+        .toList();
+    final nextTemplate = template?.withoutRelations(
+      informationIds: informationIds,
+      credentialIds: credentialIds,
+    );
+    if (nextLinks.length == linkedItemIds.length && nextTemplate == null) {
+      return null;
+    }
+    return ManagedCredential(
+      id: id,
+      name: name,
+      publicPurpose: publicPurpose,
+      privateNote: privateNote,
+      account: account,
+      form: form,
+      version: version,
+      revision: revision,
+      useGeneration: useGeneration,
+      suggestedBinding: suggestedBinding,
+      createdAt: createdAt,
+      modifiedAt: modifiedAt,
+      discoverable: discoverable,
+      enabled: enabled,
+      expiresAt: expiresAt,
+      deletedAt: deletedAt,
+      purgedAt: purgedAt,
+      fileName: fileName,
+      byteLength: byteLength,
+      linkedItemIds: nextLinks,
+      directoryId: directoryId,
+      tagIds: tagIds,
+      template: nextTemplate ?? template,
+    );
+  }
 }
 
 /// Desktop repository capability; never returned by AgentAccess or OwnerAccess.

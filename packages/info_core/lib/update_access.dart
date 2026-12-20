@@ -396,9 +396,10 @@ extension OwnerUpdates on OwnerAccess {
     UpdatePreview preview;
     try {
       if (proposal.input.templateId != null) {
-        final reviewed = _compileTemplateUpdate(
+        final rawInput = _stripInheritedDanglingRelations(
           review?.input ?? proposal.input,
         );
+        final reviewed = _compileTemplateUpdate(rawInput);
         _validateImportedRelations(reviewed.compiledTemplate!);
         final originalReview = review;
         if (originalReview != null) {
@@ -445,4 +446,52 @@ extension OwnerUpdates on OwnerAccess {
           proposal.finish(UpdateProposalState.rejected),
         );
       });
+
+  UpdateInput _stripInheritedDanglingRelations(UpdateInput input) {
+    final relations = input.relations;
+    if (input.templateId == null || relations == null || relations.isEmpty) {
+      return input;
+    }
+    final previous = information.where((i) => i.id == input.itemId).firstOrNull;
+    final prevRelations = previous?.layout?.relations;
+    if (prevRelations == null || prevRelations.isEmpty) return input;
+    final activeInfoIds = information.map((i) => i.id).toSet();
+    final activeCredIds = _service._repository is CredentialRepository
+        ? credentials.map((c) => c.id).toSet()
+        : const <String>{};
+    var changed = false;
+    final cleaned = <String, List<InformationRelationRef>>{};
+    for (final e in relations.entries) {
+      final inherited = prevRelations[e.key]?.toSet() ?? const {};
+      final kept = <InformationRelationRef>[];
+      for (final ref in e.value) {
+        final exists = ref.kind == 'credential'
+            ? activeCredIds.contains(ref.id)
+            : activeInfoIds.contains(ref.id);
+        if (!exists && inherited.contains(ref)) {
+          changed = true;
+          continue;
+        }
+        kept.add(ref);
+      }
+      cleaned[e.key] = kept;
+    }
+    if (!changed) return input;
+    return UpdateInput(
+      input.itemId,
+      input.baseVersion,
+      input.changes,
+      name: input.name,
+      description: input.description,
+      templateId: input.templateId,
+      templateVersion: input.templateVersion,
+      templateDigest: input.templateDigest,
+      values: input.values,
+      relations: cleaned,
+      pendingRelations: input.pendingRelations,
+      compiledTemplate: input.compiledTemplate,
+      attachments: input.attachments,
+      filePlan: input.filePlan,
+    );
+  }
 }

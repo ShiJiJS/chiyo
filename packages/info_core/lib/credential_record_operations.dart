@@ -219,14 +219,17 @@ final class CredentialRecordChange {
     required Iterable<ManagedCredential> credentials,
     required Iterable<CredentialMaterial> materials,
     required this.validate,
+    Iterable<InformationItem> updatedItems = const [],
     this.retainedMaterialVersion,
     this.expectedCatalogVersion,
   }) : credentials = List.unmodifiable(credentials),
-       materials = List.unmodifiable(materials);
+       materials = List.unmodifiable(materials),
+       updatedItems = List.unmodifiable(updatedItems);
   final CredentialRecordReceipt receipt;
   final String previousDigest;
   final List<ManagedCredential> credentials;
   final List<CredentialMaterial> materials;
+  final List<InformationItem> updatedItems;
   final void Function() validate;
   final int? retainedMaterialVersion, expectedCatalogVersion;
 }
@@ -576,6 +579,18 @@ extension OwnerCredentialRecords on OwnerAccess {
       materialVersion: c.version,
       useGeneration: c.useGeneration,
     );
+    final cleaned = input.action == CredentialRecordAction.recycle
+        ? _stripRelationsForRemoval(
+            credentialIds: {c.id},
+            excludeCredentialIds: {c.id},
+          )
+        : (
+            items: const <InformationItem>[],
+            credentials: const <ManagedCredential>[],
+          );
+    final cleanedCredsById = {
+      for (final item in cleaned.credentials) item.id: item,
+    };
     await _credentialRecords.commitCredentialRecord(
       CredentialRecordChange(
         receipt: receipt,
@@ -585,9 +600,10 @@ extension OwnerCredentialRecords on OwnerAccess {
         ),
         credentials: [
           for (final value in vault.managedCredentials)
-            value.id == c.id ? c : value,
+            value.id == c.id ? c : cleanedCredsById[value.id] ?? value,
         ],
         materials: next.materials,
+        updatedItems: cleaned.items,
         retainedMaterialVersion: input.retainedMaterialVersion,
         expectedCatalogVersion: input.expectedCatalogVersion,
         validate: validate,

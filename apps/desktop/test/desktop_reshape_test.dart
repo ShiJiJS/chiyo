@@ -26,6 +26,8 @@ class _FailingWrites extends MemoryInformationRepository {
     required List<RecycleFact> facts,
     DeleteProposal? proposal,
     InformationLifecycleReceipt? lifecycleReceipt,
+    List<InformationItem> updatedItems = const [],
+    List<ManagedCredential> updatedCredentials = const [],
     void Function()? validate,
   }) async {
     if (fail) throw StateError('synthetic write failure');
@@ -37,6 +39,8 @@ class _FailingWrites extends MemoryInformationRepository {
       facts: facts,
       proposal: proposal,
       lifecycleReceipt: lifecycleReceipt,
+      updatedItems: updatedItems,
+      updatedCredentials: updatedCredentials,
       validate: validate,
     );
   }
