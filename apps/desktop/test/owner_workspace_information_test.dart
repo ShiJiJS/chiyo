@@ -307,7 +307,7 @@ void main() {
   );
 
   test(
-    'new relationships require a live eligible target; existing dangling references remain',
+    'new relationships require a live eligible target; recycle unlinks relations and existing dangling references remain',
     () async {
       const missing = WorkspaceRecordRef(
         WorkspaceRecordKind.information,
@@ -350,8 +350,51 @@ void main() {
         ),
       );
       expect(saved, isA<WorkspaceSaved>());
-      expect((saved as WorkspaceSaved).detail.relations['related'], [
-        target.record.ref,
+      final afterRecycle = (saved as WorkspaceSaved).detail;
+      expect(afterRecycle.relations['related'], isEmpty);
+
+      // Simulate a pre-existing historical dangling link persisted in storage.
+      const legacyMissing = WorkspaceRecordRef(
+        WorkspaceRecordKind.information,
+        'legacy-missing',
+      );
+      final persisted = repo.items.singleWhere(
+        (item) => item.id == afterRecycle.record.ref.id,
+      );
+      await repo.save(
+        core.InformationItem(
+          persisted.id,
+          persisted.name,
+          persisted.description,
+          persisted.version,
+          persisted.fields,
+          directoryId: persisted.directoryId,
+          tagIds: persisted.tagIds,
+          layout: core.InformationLayout(
+            typeId: persisted.layout!.typeId,
+            snapshot: persisted.layout!.snapshot,
+            fieldIds: persisted.layout!.fieldIds,
+            relations: {
+              'related': [
+                core.InformationRelationRef('information', 'legacy-missing'),
+              ],
+            },
+          ),
+          createdAt: persisted.createdAt,
+          modifiedAt: persisted.modifiedAt,
+        ),
+      );
+      final savedWithLegacy = await source.saveRecord(
+        WorkspaceEdit(
+          operationId: 'unrelated-edit-legacy-dangling',
+          expectedVersion: afterRecycle.version,
+          record: afterRecycle.record,
+          values: {'body': 'changed-again'},
+        ),
+      );
+      expect(savedWithLegacy, isA<WorkspaceSaved>());
+      expect((savedWithLegacy as WorkspaceSaved).detail.relations['related'], [
+        legacyMissing,
       ]);
     },
   );
